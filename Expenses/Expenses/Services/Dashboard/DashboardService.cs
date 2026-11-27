@@ -88,6 +88,10 @@ public class DashboardService(
             var incomeCount = transactions.Count(t => t.Type == TransactionType.Income);
             var expenseCount = expenses.Count;
 
+            var savingsRatePercent = totalIncome > 0m
+                ? decimal.Round((netSaved / totalIncome) * 100m, 1, MidpointRounding.AwayFromZero)
+                : 0m;
+
             var monthCount = CalculateMonthCount(startDate, endDate, transactions);
 
             var avgIncome = monthCount > 0
@@ -100,8 +104,35 @@ public class DashboardService(
                 ? decimal.Round(netSaved / monthCount, 2, MidpointRounding.AwayFromZero)
                 : 0m;
 
+            var (dailyAvgExpenses, projectedMonthlyExpenses) = CalculateBurnRate(
+                startDate,
+                endDate,
+                totalExpenses,
+                transactions);
+
+            var uncategorized = expenses.Where(t => !t.CategoryId.HasValue).ToList();
+            var uncategorizedCount = uncategorized.Count;
+            var uncategorizedAmount = uncategorized.Sum(t => t.Amount);
+
+            var comparison = await BuildPeriodComparisonAsync(
+                context,
+                userId,
+                startDate,
+                endDate,
+                totalIncome,
+                totalExpenses,
+                netSaved,
+                cancellationToken);
+
             var categoryBreakdown = BuildCategoryBreakdown(expenses, totalExpenses, monthCount);
             var monthlyTrends = BuildMonthlyTrends(transactions);
+            var topMerchants = BuildTopMerchants(expenses, totalExpenses);
+            var largestExpenses = expenses
+                .OrderByDescending(t => t.Amount)
+                .ThenByDescending(t => t.Date)
+                .Take(5)
+                .Select(MapToDto)
+                .ToList();
             var recentTransactions = transactions
                 .Take(5)
                 .Select(MapToDto)
@@ -115,14 +146,22 @@ public class DashboardService(
                 TotalExpenses: totalExpenses,
                 NetSaved: netSaved,
                 TotalTransfers: totalTransfers,
+                SavingsRatePercent: savingsRatePercent,
+                DailyAverageExpenses: dailyAvgExpenses,
+                ProjectedMonthlyExpenses: projectedMonthlyExpenses,
+                UncategorizedCount: uncategorizedCount,
+                UncategorizedAmount: uncategorizedAmount,
                 TransactionCount: transactions.Count,
                 IncomeCount: incomeCount,
                 ExpenseCount: expenseCount,
                 AverageMonthlyIncome: avgIncome,
                 AverageMonthlyExpenses: avgExpenses,
                 AverageMonthlySaved: avgSaved,
+                Comparison: comparison,
                 CategoryBreakdown: categoryBreakdown,
                 MonthlyTrends: monthlyTrends,
+                TopMerchants: topMerchants,
+                LargestExpenses: largestExpenses,
                 RecentTransactions: recentTransactions
             );
 
@@ -139,6 +178,115 @@ public class DashboardService(
                 "A database error occurred while loading dashboard analytics.",
                 "DATABASE_ERROR");
         }
+    }
+
+    private static (decimal DailyAverage, decimal? ProjectedMonthly) CalculateBurnRate(
+        DateOnly? startDate,
+        DateOnly? endDate,
+        decimal totalExpenses,
+        IReadOnlyList<Transaction> transactions)
+    {
+        if (totalExpenses <= 0m)
+        {
+            return (0m, null);
+        }
+
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+
+        if (startDate.HasValue && endDate.HasValue)
+        {
+            var isCurrentFullMonth =
+                startDate.Value.Day == 1 &&
+                endDate.Value == startDate.Value.AddMonths(1).AddDays(-1) &&
+                today.Year == startDate.Value.Year &&
+                today.Month == startDate.Value.Month;
+
+            if (isCurrentFullMonth)
+            {
+                var elapsedDays = Math.Max(1, today.Day);
+                var daysInMonth = DateTime.DaysInMonth(startDate.Value.Year, startDate.Value.Month);
+                var daily = decimal.Round(totalExpenses / elapsedDays, 2, MidpointRounding.AwayFromZero);
+                var projected = decimal.Round(daily * daysInMonth, 2, MidpointRounding.AwayFromZero);
+                return (daily, projected);
+            }
+
+            var totalDays = Math.Max(1, endDate.Value.DayNumber - startDate.Value.DayNumber + 1);
+            return (decimal.Round(totalExpenses / totalDays, 2, MidpointRounding.AwayFromZero), null);
+        }
+
+        if (transactions.Count == 0)
+        {
+            return (0m, null);
+        }
+
+        var minDate = startDate ?? transactions.Min(t => t.Date);
+        var maxDate = endDate ?? transactions.Max(t => t.Date);
+        var spanDays = Math.Max(1, maxDate.DayNumber - minDate.DayNumber + 1);
+        return (decimal.Round(totalExpenses / spanDays, 2, MidpointRounding.AwayFromZero), null);
+    }
+
+    private static async Task<PeriodComparisonDto?> BuildPeriodComparisonAsync(
+        ApplicationDbContext context,
+        string userId,
+        DateOnly? startDate,
+        DateOnly? endDate,
+        decimal currentIncome,
+        decimal currentExpenses,
+        decimal currentNetSaved,
+        CancellationToken cancellationToken)
+    {
+        if (!startDate.HasValue || !endDate.HasValue)
+        {
+            return null;
+        }
+
+        DateOnly prevStart;
+        DateOnly prevEnd;
+
+        var isFullCalendarMonth =
+            startDate.Value.Day == 1 &&
+            endDate.Value == startDate.Value.AddMonths(1).AddDays(-1);
+
+        if (isFullCalendarMonth)
+        {
+            prevStart = startDate.Value.AddMonths(-1);
+            prevEnd = startDate.Value.AddDays(-1);
+        }
+        else
+        {
+            var periodDays = endDate.Value.DayNumber - startDate.Value.DayNumber + 1;
+            prevEnd = startDate.Value.AddDays(-1);
+            prevStart = prevEnd.AddDays(-(periodDays - 1));
+        }
+
+        var prevRows = await context.Transactions
+            .AsNoTracking()
+            .Where(t => t.UserId == userId && t.Date >= prevStart && t.Date <= prevEnd)
+            .Select(t => new { t.Type, t.Amount })
+            .ToListAsync(cancellationToken);
+
+        var prevIncome = prevRows.Where(r => r.Type == TransactionType.Income).Sum(r => r.Amount);
+        var prevExpenses = prevRows.Where(r => r.Type == TransactionType.Expense).Sum(r => r.Amount);
+        var prevNetSaved = prevIncome - prevExpenses;
+
+        return new PeriodComparisonDto(
+            PreviousIncome: prevIncome,
+            PreviousExpenses: prevExpenses,
+            PreviousNetSaved: prevNetSaved,
+            IncomeDeltaPercent: ComputeDeltaPercent(currentIncome, prevIncome),
+            ExpensesDeltaPercent: ComputeDeltaPercent(currentExpenses, prevExpenses),
+            NetSavedDeltaPercent: ComputeDeltaPercent(currentNetSaved, prevNetSaved)
+        );
+    }
+
+    private static decimal? ComputeDeltaPercent(decimal current, decimal previous)
+    {
+        if (previous == 0m)
+        {
+            return null;
+        }
+
+        return decimal.Round(((current - previous) / Math.Abs(previous)) * 100m, 1, MidpointRounding.AwayFromZero);
     }
 
     private static int CalculateMonthCount(
@@ -279,6 +427,39 @@ public class DashboardService(
                     Saved: income - expenses
                 );
             })
+            .ToList();
+    }
+
+    private static List<MerchantSpendingDto> BuildTopMerchants(
+        IReadOnlyList<Transaction> expenses,
+        decimal totalExpenses)
+    {
+        if (expenses.Count == 0)
+        {
+            return [];
+        }
+
+        return expenses
+            .GroupBy(
+                t => string.IsNullOrWhiteSpace(t.Description) ? "Unknown" : t.Description.Trim(),
+                StringComparer.OrdinalIgnoreCase)
+            .Select(g =>
+            {
+                var total = g.Sum(t => t.Amount);
+                var pct = totalExpenses > 0m
+                    ? decimal.Round((total / totalExpenses) * 100m, 1, MidpointRounding.AwayFromZero)
+                    : 0m;
+
+                return new MerchantSpendingDto(
+                    MerchantName: g.First().Description.Trim() is { Length: > 0 } d ? d : "Unknown",
+                    TotalAmount: total,
+                    TransactionCount: g.Count(),
+                    PercentageOfTotalExpenses: pct
+                );
+            })
+            .OrderByDescending(m => m.TotalAmount)
+            .ThenByDescending(m => m.TransactionCount)
+            .Take(5)
             .ToList();
     }
 

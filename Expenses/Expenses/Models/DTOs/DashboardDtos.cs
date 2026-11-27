@@ -8,15 +8,32 @@ public sealed record DashboardSummaryDto(
     decimal TotalExpenses,
     decimal NetSaved,
     decimal TotalTransfers,
+    decimal SavingsRatePercent,
+    decimal DailyAverageExpenses,
+    decimal? ProjectedMonthlyExpenses,
+    int UncategorizedCount,
+    decimal UncategorizedAmount,
     int TransactionCount,
     int IncomeCount,
     int ExpenseCount,
     decimal AverageMonthlyIncome,
     decimal AverageMonthlyExpenses,
     decimal AverageMonthlySaved,
+    PeriodComparisonDto? Comparison,
     IReadOnlyList<CategorySpendingDto> CategoryBreakdown,
     IReadOnlyList<MonthlyTrendDto> MonthlyTrends,
+    IReadOnlyList<MerchantSpendingDto> TopMerchants,
+    IReadOnlyList<TransactionDto> LargestExpenses,
     IReadOnlyList<TransactionDto> RecentTransactions
+);
+
+public sealed record PeriodComparisonDto(
+    decimal PreviousIncome,
+    decimal PreviousExpenses,
+    decimal PreviousNetSaved,
+    decimal? IncomeDeltaPercent,
+    decimal? ExpensesDeltaPercent,
+    decimal? NetSavedDeltaPercent
 );
 
 public sealed record CategorySpendingDto(
@@ -47,4 +64,11 @@ public sealed record MonthlyTrendDto(
     decimal Income,
     decimal Expenses,
     decimal Saved
+);
+
+public sealed record MerchantSpendingDto(
+    string MerchantName,
+    decimal TotalAmount,
+    int TransactionCount,
+    decimal PercentageOfTotalExpenses
 );

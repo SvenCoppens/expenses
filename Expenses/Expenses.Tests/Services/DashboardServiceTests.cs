@@ -150,6 +150,9 @@ public sealed class DashboardServiceTests : IDisposable
         summary.TotalExpenses.Should().Be(1000m);
         summary.NetSaved.Should().Be(2000m);
         summary.TotalTransfers.Should().Be(400m);
+        summary.SavingsRatePercent.Should().Be(66.7m);
+        summary.UncategorizedCount.Should().Be(1);
+        summary.UncategorizedAmount.Should().Be(200m);
         summary.TransactionCount.Should().Be(6);
 
         summary.CategoryBreakdown.Should().HaveCount(3);
@@ -235,5 +238,64 @@ public sealed class DashboardServiceTests : IDisposable
         result.Value!.RecentTransactions.Should().HaveCount(5);
         result.Value.RecentTransactions[0].Description.Should().Be("Tx Day 7");
         result.Value.RecentTransactions[4].Description.Should().Be("Tx Day 3");
+    }
+
+    [Fact]
+    public async Task GetDashboardSummaryAsync_ComputesPeriodOverPeriodComparison()
+    {
+        var userId = await SeedUserAsync();
+
+        // October 2026 (previous period): Income 2000, Expenses 1000, Net 1000
+        await SeedTransactionAsync(userId, new DateOnly(2026, 10, 1), 2000m, "Oct Salary", TransactionType.Income);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 10, 15), 1000m, "Oct Rent", TransactionType.Expense);
+
+        // November 2026 (current period): Income 2500 (+25%), Expenses 800 (-20%), Net 1700 (+70%)
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 1), 2500m, "Nov Salary", TransactionType.Income);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 15), 800m, "Nov Rent", TransactionType.Expense);
+
+        var result = await _sut.GetDashboardSummaryAsync(
+            userId,
+            new DateOnly(2026, 11, 1),
+            new DateOnly(2026, 11, 30));
+
+        result.IsSuccess.Should().BeTrue();
+        var comp = result.Value!.Comparison;
+        comp.Should().NotBeNull();
+        comp!.PreviousIncome.Should().Be(2000m);
+        comp.PreviousExpenses.Should().Be(1000m);
+        comp.PreviousNetSaved.Should().Be(1000m);
+        comp.IncomeDeltaPercent.Should().Be(25.0m);
+        comp.ExpensesDeltaPercent.Should().Be(-20.0m);
+        comp.NetSavedDeltaPercent.Should().Be(70.0m);
+    }
+
+    [Fact]
+    public async Task GetDashboardSummaryAsync_AggregatesTopMerchantsAndLargestExpenses()
+    {
+        var userId = await SeedUserAsync();
+
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 1), 40m, "Coffee Shop", TransactionType.Expense);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 2), 60m, "coffee shop", TransactionType.Expense);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 3), 500m, "Landlord", TransactionType.Expense);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 4), 200m, "Supermarket", TransactionType.Expense);
+
+        var result = await _sut.GetDashboardSummaryAsync(
+            userId,
+            new DateOnly(2026, 11, 1),
+            new DateOnly(2026, 11, 30));
+
+        result.IsSuccess.Should().BeTrue();
+        var summary = result.Value!;
+
+        summary.TopMerchants.Should().HaveCount(3);
+        summary.TopMerchants[0].MerchantName.Should().Be("Landlord");
+        summary.TopMerchants[0].TotalAmount.Should().Be(500m);
+        summary.TopMerchants[1].MerchantName.Should().Be("Supermarket");
+        summary.TopMerchants[2].TotalAmount.Should().Be(100m);
+        summary.TopMerchants[2].TransactionCount.Should().Be(2);
+
+        summary.LargestExpenses.Should().HaveCount(4);
+        summary.LargestExpenses[0].Description.Should().Be("Landlord");
+        summary.LargestExpenses[0].Amount.Should().Be(500m);
     }
 }

@@ -228,3 +228,4 @@ Future iterations will introduce shared account collaboration (couples/group tri
 ### Phase 6 & 7 (Future Backlog)
 - **US-6.1**: *As a user, I can create a shared budget space with another user (e.g. spouse, trip group) while keeping personal expenses private.*
 - **US-7.1**: *As a user, I can upload receipt screenshots for OCR extraction and import diverse bank statement CSV files using custom column mapping templates.*
+- **US-7.2 (Category Budgeting)**: *As a user, I can set monthly budget targets per parent category, see progress bars against my target, and receive visual alerts when approaching or exceeding a budget limit.*

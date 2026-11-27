@@ -13,67 +13,102 @@ namespace Expenses.Tests.Components;
 
 public sealed class DashboardTests : BunitTestContext
 {
-    private static DashboardSummaryDto CreateSampleSummary(int monthCount = 1) => new(
-        StartDate: new DateOnly(2026, 11, 1),
-        EndDate: new DateOnly(2026, 11, 30),
-        MonthCount: monthCount,
-        TotalIncome: 3000m,
-        TotalExpenses: 1000m,
-        NetSaved: 2000m,
-        TotalTransfers: 0m,
-        TransactionCount: 4,
-        IncomeCount: 1,
-        ExpenseCount: 3,
-        AverageMonthlyIncome: monthCount > 1 ? 1000m : 3000m,
-        AverageMonthlyExpenses: monthCount > 1 ? 333.33m : 1000m,
-        AverageMonthlySaved: monthCount > 1 ? 666.67m : 2000m,
-        CategoryBreakdown:
-        [
-            new CategorySpendingDto(
-                CategoryId: Guid.NewGuid(),
-                CategoryName: "Food",
-                ColorCode: "#198754",
-                TotalAmount: 600m,
-                Percentage: 60.0m,
-                MonthlyAverage: monthCount > 1 ? 200m : 600m,
-                TransactionCount: 2,
-                Subcategories:
-                [
-                    new SubcategorySpendingDto(Guid.NewGuid(), "Groceries", "#198754", 420m, 70.0m, 42.0m, 1),
-                    new SubcategorySpendingDto(Guid.NewGuid(), "Restaurants", "#198754", 180m, 30.0m, 18.0m, 1)
-                ]),
-            new CategorySpendingDto(
-                CategoryId: Guid.NewGuid(),
-                CategoryName: "Housing",
-                ColorCode: "#0d6efd",
-                TotalAmount: 400m,
-                Percentage: 40.0m,
-                MonthlyAverage: monthCount > 1 ? 133.33m : 400m,
-                TransactionCount: 1,
-                Subcategories:
-                [
-                    new SubcategorySpendingDto(null, "General", "#0d6efd", 400m, 100.0m, 40.0m, 1)
-                ])
-        ],
-        MonthlyTrends:
-        [
-            new MonthlyTrendDto(2026, 11, "Nov 2026", 3000m, 1000m, 2000m)
-        ],
-        RecentTransactions:
-        [
-            new TransactionDto(
-                Guid.NewGuid(),
-                new DateOnly(2026, 11, 15),
-                420m,
-                "Weekly Groceries",
-                TransactionType.Expense,
-                Guid.NewGuid(),
-                "Food",
-                Guid.NewGuid(),
-                "Groceries",
-                null,
-                DateTime.UtcNow)
-        ]);
+    private static DashboardSummaryDto CreateSampleSummary(
+        int monthCount = 1,
+        int uncategorizedCount = 0,
+        decimal totalTransfers = 0m,
+        PeriodComparisonDto? comparison = null)
+    {
+        var foodId = Guid.NewGuid();
+        var groceriesId = Guid.NewGuid();
+
+        return new DashboardSummaryDto(
+            StartDate: new DateOnly(2026, 11, 1),
+            EndDate: new DateOnly(2026, 11, 30),
+            MonthCount: monthCount,
+            TotalIncome: 3000m,
+            TotalExpenses: 1000m,
+            NetSaved: 2000m,
+            TotalTransfers: totalTransfers,
+            SavingsRatePercent: 66.7m,
+            DailyAverageExpenses: 33.33m,
+            ProjectedMonthlyExpenses: monthCount == 1 ? 1000m : null,
+            UncategorizedCount: uncategorizedCount,
+            UncategorizedAmount: uncategorizedCount * 50m,
+            TransactionCount: 4,
+            IncomeCount: 1,
+            ExpenseCount: 3,
+            AverageMonthlyIncome: monthCount > 1 ? 1000m : 3000m,
+            AverageMonthlyExpenses: monthCount > 1 ? 333.33m : 1000m,
+            AverageMonthlySaved: monthCount > 1 ? 666.67m : 2000m,
+            Comparison: comparison,
+            CategoryBreakdown:
+            [
+                new CategorySpendingDto(
+                    CategoryId: foodId,
+                    CategoryName: "Food",
+                    ColorCode: "#198754",
+                    TotalAmount: 600m,
+                    Percentage: 60.0m,
+                    MonthlyAverage: monthCount > 1 ? 200m : 600m,
+                    TransactionCount: 2,
+                    Subcategories:
+                    [
+                        new SubcategorySpendingDto(groceriesId, "Groceries", "#198754", 420m, 70.0m, 42.0m, 1),
+                        new SubcategorySpendingDto(Guid.NewGuid(), "Restaurants", "#198754", 180m, 30.0m, 18.0m, 1)
+                    ]),
+                new CategorySpendingDto(
+                    CategoryId: Guid.NewGuid(),
+                    CategoryName: "Housing",
+                    ColorCode: "#0d6efd",
+                    TotalAmount: 400m,
+                    Percentage: 40.0m,
+                    MonthlyAverage: monthCount > 1 ? 133.33m : 400m,
+                    TransactionCount: 1,
+                    Subcategories:
+                    [
+                        new SubcategorySpendingDto(null, "General", "#0d6efd", 400m, 100.0m, 40.0m, 1)
+                    ])
+            ],
+            MonthlyTrends:
+            [
+                new MonthlyTrendDto(2026, 11, "Nov 2026", 3000m, 1000m, 2000m)
+            ],
+            TopMerchants:
+            [
+                new MerchantSpendingDto("Supermarket", 420m, 2, 42.0m)
+            ],
+            LargestExpenses:
+            [
+                new TransactionDto(
+                    Guid.NewGuid(),
+                    new DateOnly(2026, 11, 15),
+                    420m,
+                    "Weekly Groceries",
+                    TransactionType.Expense,
+                    foodId,
+                    "Food",
+                    groceriesId,
+                    "Groceries",
+                    null,
+                    DateTime.UtcNow)
+            ],
+            RecentTransactions:
+            [
+                new TransactionDto(
+                    Guid.NewGuid(),
+                    new DateOnly(2026, 11, 15),
+                    420m,
+                    "Weekly Groceries",
+                    TransactionType.Expense,
+                    foodId,
+                    "Food",
+                    groceriesId,
+                    "Groceries",
+                    null,
+                    DateTime.UtcNow)
+            ]);
+    }
 
     [Fact]
     public void Dashboard_WhenUnauthenticated_ShowsSignInPromptAndDoesNotCallService()
@@ -90,17 +125,23 @@ public sealed class DashboardTests : BunitTestContext
     }
 
     [Fact]
-    public void Dashboard_WhenAuthenticated_RendersKpisCategoriesAndRecentTransactions()
+    public void Dashboard_WhenAuthenticated_RendersKpisCategoriesMerchantsAndRecentTransactions()
     {
+        var comparison = new PeriodComparisonDto(2400m, 1250m, 1150m, 25.0m, -20.0m, 73.9m);
         MockDashboardService
             .GetDashboardSummaryAsync(DefaultUserId, Arg.Any<DateOnly?>(), Arg.Any<DateOnly?>(), Arg.Any<CancellationToken>())
-            .Returns(Result<DashboardSummaryDto>.Success(CreateSampleSummary()));
+            .Returns(Result<DashboardSummaryDto>.Success(CreateSampleSummary(totalTransfers: 350m, comparison: comparison)));
 
         var cut = RenderComponent<Home>();
 
         cut.Find("[data-testid='kpi-total-income']").TextContent.Should().Contain("+€3,000.00");
+        cut.Find("[data-testid='kpi-income-delta']").TextContent.Should().Contain("+25.0% vs prev");
         cut.Find("[data-testid='kpi-total-expenses']").TextContent.Should().Contain("-€1,000.00");
+        cut.Find("[data-testid='kpi-expenses-delta']").TextContent.Should().Contain("-20.0% vs prev");
+        cut.Find("[data-testid='kpi-daily-burn']").TextContent.Should().Contain("Daily avg: €33.33");
         cut.Find("[data-testid='kpi-net-saved']").TextContent.Should().Contain("+€2,000.00");
+        cut.Find("[data-testid='kpi-savings-rate']").TextContent.Should().Contain("Savings rate: 66.7%");
+        cut.Find("[data-testid='kpi-transfers']").TextContent.Should().Contain("Transferred: €350.00");
         cut.Find("[data-testid='kpi-tx-count']").TextContent.Should().Contain("4");
 
         var categoryList = cut.Find("[data-testid='category-breakdown-list']").TextContent;
@@ -111,6 +152,22 @@ public sealed class DashboardTests : BunitTestContext
 
         cut.Find("[data-testid='monthly-trends-list']").TextContent.Should().Contain("Nov 2026");
         cut.Find("[data-testid='recent-transactions-list']").TextContent.Should().Contain("Weekly Groceries");
+        cut.Find("[data-testid='top-merchants-list']").TextContent.Should().Contain("Supermarket");
+        cut.Find("[data-testid='largest-expenses-list']").TextContent.Should().Contain("Weekly Groceries");
+    }
+
+    [Fact]
+    public void Dashboard_WhenUncategorizedExpensesExist_DisplaysReviewAlert()
+    {
+        MockDashboardService
+            .GetDashboardSummaryAsync(DefaultUserId, Arg.Any<DateOnly?>(), Arg.Any<DateOnly?>(), Arg.Any<CancellationToken>())
+            .Returns(Result<DashboardSummaryDto>.Success(CreateSampleSummary(uncategorizedCount: 3)));
+
+        var cut = RenderComponent<Home>();
+
+        var alert = cut.Find("[data-testid='uncategorized-alert']");
+        alert.TextContent.Should().Contain("3 uncategorized expenses");
+        alert.TextContent.Should().Contain("€150.00");
     }
 
     [Fact]
@@ -146,6 +203,7 @@ public sealed class DashboardTests : BunitTestContext
         drilldown.TextContent.Should().Contain("70.0% of Food");
         drilldown.TextContent.Should().Contain("Restaurants");
         drilldown.TextContent.Should().Contain("30.0% of Food");
+        drilldown.TextContent.Should().Contain("View Food transactions");
 
         cut.Find("[data-testid='category-row-Food']").Click();
 

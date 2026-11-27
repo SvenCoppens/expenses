@@ -19,7 +19,7 @@
         <div class="d-flex justify-content-between align-items-center mb-4">
             <div>
                 <h2 class="mb-0">Dashboard</h2>
-                <small class="text-muted">Financial overview and category spending breakdown</small>
+                <small class="text-muted">Financial overview, savings health, and category spending breakdown</small>
             </div>
             <a href="transactions" class="btn btn-outline-primary btn-sm">View Transactions</a>
         </div>
@@ -72,11 +72,33 @@
         }
         else if (_summary is not null)
         {
+            <!-- Uncategorized Needs-Review Alert -->
+            @if (_summary.UncategorizedCount > 0)
+            {
+                <div class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4" role="status" data-testid="uncategorized-alert">
+                    <div>
+                        <strong>@_summary.UncategorizedCount uncategorized @(_summary.UncategorizedCount == 1 ? "expense" : "expenses")</strong>
+                        totaling <strong>@FormatCurrency(_summary.UncategorizedAmount)</strong> in this period.
+                    </div>
+                    <a href="@BuildTransactionsUrl(type: TransactionType.Expense)" class="btn btn-sm btn-warning">
+                        Review in Transactions &rarr;
+                    </a>
+                </div>
+            }
+
             <!-- KPI Summary Cards -->
             <div class="row g-3 mb-4" data-testid="kpi-cards">
                 <div class="col-12 col-sm-6 col-xl-3">
                     <div class="card p-3 shadow-sm border-success h-100">
-                        <div class="small text-success fw-semibold mb-1">Total Income</div>
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <span class="small text-success fw-semibold">Total Income</span>
+                            @if (_summary.Comparison?.IncomeDeltaPercent is { } incDelta)
+                            {
+                                <span class="badge @GetDeltaBadgeClass(incDelta, higherIsBetter: true)" data-testid="kpi-income-delta">
+                                    @FormatDeltaPercent(incDelta) vs prev
+                                </span>
+                            }
+                        </div>
                         <div class="h4 text-success mb-1" data-testid="kpi-total-income">+@FormatCurrency(_summary.TotalIncome)</div>
                         @if (_summary.MonthCount > 1)
                         {
@@ -93,17 +115,37 @@
 
                 <div class="col-12 col-sm-6 col-xl-3">
                     <div class="card p-3 shadow-sm border-danger h-100">
-                        <div class="small text-danger fw-semibold mb-1">Total Expenses</div>
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <span class="small text-danger fw-semibold">Total Expenses</span>
+                            @if (_summary.Comparison?.ExpensesDeltaPercent is { } expDelta)
+                            {
+                                <span class="badge @GetDeltaBadgeClass(expDelta, higherIsBetter: false)" data-testid="kpi-expenses-delta">
+                                    @FormatDeltaPercent(expDelta) vs prev
+                                </span>
+                            }
+                        </div>
                         <div class="h4 text-danger mb-1" data-testid="kpi-total-expenses">-@FormatCurrency(_summary.TotalExpenses)</div>
-                        @if (_summary.MonthCount > 1)
+                        <div class="small text-muted">
+                            @if (_summary.DailyAverageExpenses > 0m)
+                            {
+                                <span data-testid="kpi-daily-burn">Daily avg: @FormatCurrency(_summary.DailyAverageExpenses)</span>
+                            }
+                            else
+                            {
+                                <span>@_summary.ExpenseCount expense entries</span>
+                            }
+                        </div>
+                        @if (_summary.ProjectedMonthlyExpenses is { } projected)
+                        {
+                            <div class="small text-muted" data-testid="kpi-projected-expenses">
+                                Projected month-end: @FormatCurrency(projected)
+                            </div>
+                        }
+                        else if (_summary.MonthCount > 1)
                         {
                             <div class="small text-muted" data-testid="kpi-avg-expenses">
                                 Avg: @FormatCurrency(_summary.AverageMonthlyExpenses) / mo
                             </div>
-                        }
-                        else
-                        {
-                            <div class="small text-muted">@_summary.ExpenseCount expense entries</div>
                         }
                     </div>
                 </div>
@@ -115,22 +157,33 @@
                         var netTextClass = netPositive ? "text-primary" : "text-danger";
                     }
                     <div class="card p-3 shadow-sm @netBorderClass h-100">
-                        <div class="small @netTextClass fw-semibold mb-1">Net Saved</div>
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <span class="small @netTextClass fw-semibold">Net Saved</span>
+                            @if (_summary.Comparison?.NetSavedDeltaPercent is { } netDelta)
+                            {
+                                <span class="badge @GetDeltaBadgeClass(netDelta, higherIsBetter: true)" data-testid="kpi-saved-delta">
+                                    @FormatDeltaPercent(netDelta) vs prev
+                                </span>
+                            }
+                        </div>
                         <div class="h4 @netTextClass mb-1" data-testid="kpi-net-saved">@FormatSignedCurrency(_summary.NetSaved)</div>
+                        @if (_summary.TotalIncome > 0)
+                        {
+                            <div class="small text-muted" data-testid="kpi-savings-rate">
+                                Savings rate: @_summary.SavingsRatePercent.ToString("0.0", CultureInfo.InvariantCulture)%
+                            </div>
+                        }
                         @if (_summary.MonthCount > 1)
                         {
                             <div class="small text-muted" data-testid="kpi-avg-saved">
                                 Avg: @FormatSignedCurrency(_summary.AverageMonthlySaved) / mo
                             </div>
                         }
-                        else if (_summary.TotalIncome > 0)
+                        @if (_summary.TotalTransfers > 0)
                         {
-                            var savingsRate = decimal.Round((_summary.NetSaved / _summary.TotalIncome) * 100m, 1, MidpointRounding.AwayFromZero);
-                            <div class="small text-muted">Savings rate: @savingsRate.ToString("0.0", CultureInfo.InvariantCulture)%</div>
-                        }
-                        else
-                        {
-                            <div class="small text-muted">Income minus expenses</div>
+                            <div class="small text-muted" data-testid="kpi-transfers">
+                                Transferred: @FormatCurrency(_summary.TotalTransfers)
+                            </div>
                         }
                     </div>
                 </div>
@@ -258,6 +311,14 @@
                                                             </div>
                                                         </div>
                                                     }
+                                                    @if (cat.CategoryId.HasValue)
+                                                    {
+                                                        <div class="text-end mt-2">
+                                                            <a href="@BuildTransactionsUrl(categoryId: cat.CategoryId)" class="small text-decoration-none">
+                                                                View @cat.CategoryName transactions &rarr;
+                                                            </a>
+                                                        </div>
+                                                    }
                                                 </div>
                                             }
                                         </div>
@@ -325,7 +386,7 @@
                     <div class="card shadow-sm">
                         <div class="card-header bg-white d-flex justify-content-between align-items-center py-3">
                             <h5 class="mb-0">Recent Transactions</h5>
-                            <a href="transactions" class="small text-decoration-none">View all &rarr;</a>
+                            <a href="@BuildTransactionsUrl()" class="small text-decoration-none">View all &rarr;</a>
                         </div>
                         <div class="card-body p-0">
                             @if (_summary.RecentTransactions.Count == 0)
@@ -376,6 +437,72 @@
                     </div>
                 </div>
             </div>
+
+            <!-- Second Row: Top Merchants & Largest Expenses -->
+            @if (_summary.TopMerchants.Count > 0 || _summary.LargestExpenses.Count > 0)
+            {
+                <div class="row g-4 mt-1">
+                    <div class="col-12 col-lg-6">
+                        <div class="card shadow-sm h-100">
+                            <div class="card-header bg-white py-3">
+                                <h5 class="mb-0">Top Merchants &amp; Payees</h5>
+                                <small class="text-muted">Highest cumulative expense destinations</small>
+                            </div>
+                            <div class="card-body p-0">
+                                <ul class="list-group list-group-flush" data-testid="top-merchants-list">
+                                    @foreach (var merchant in _summary.TopMerchants)
+                                    {
+                                        <li class="list-group-item d-flex justify-content-between align-items-center">
+                                            <div class="me-2 text-truncate">
+                                                <div class="fw-medium text-truncate">@merchant.MerchantName</div>
+                                                <div class="small text-muted">
+                                                    @merchant.TransactionCount @(merchant.TransactionCount == 1 ? "visit" : "visits") · @merchant.PercentageOfTotalExpenses.ToString("0.0", CultureInfo.InvariantCulture)% of expenses
+                                                </div>
+                                            </div>
+                                            <span class="fw-semibold text-danger text-nowrap">
+                                                -@FormatCurrency(merchant.TotalAmount)
+                                            </span>
+                                        </li>
+                                    }
+                                </ul>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-12 col-lg-6">
+                        <div class="card shadow-sm h-100">
+                            <div class="card-header bg-white py-3">
+                                <h5 class="mb-0">Largest Expenses</h5>
+                                <small class="text-muted">Biggest single outflows in this period</small>
+                            </div>
+                            <div class="card-body p-0">
+                                <ul class="list-group list-group-flush" data-testid="largest-expenses-list">
+                                    @foreach (var tx in _summary.LargestExpenses)
+                                    {
+                                        <li class="list-group-item d-flex justify-content-between align-items-center">
+                                            <div class="me-2 text-truncate">
+                                                <div class="fw-medium text-truncate">@tx.Description</div>
+                                                <div class="small text-muted">
+                                                    @tx.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+                                                    @if (!string.IsNullOrEmpty(tx.CategoryName))
+                                                    {
+                                                        <span>
+                                                            · @tx.CategoryName@(string.IsNullOrEmpty(tx.SubcategoryName) ? "" : $" > {tx.SubcategoryName}")
+                                                        </span>
+                                                    }
+                                                </div>
+                                            </div>
+                                            <span class="fw-semibold text-danger text-nowrap">
+                                                -@FormatCurrency(tx.Amount)
+                                            </span>
+                                        </li>
+                                    }
+                                </ul>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            }
         }
     </Authorized>
     <NotAuthorized>
@@ -519,6 +646,39 @@
         }
     }
 
+    private string BuildTransactionsUrl(Guid? categoryId = null, TransactionType? type = null)
+    {
+        List<string> queryParts = [];
+
+        if (_filterVm.StartDate.HasValue)
+        {
+            queryParts.Add($"startDate={_filterVm.StartDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}");
+        }
+        else
+        {
+            queryParts.Add("startDate=all");
+        }
+
+        if (_filterVm.EndDate.HasValue)
+        {
+            queryParts.Add($"endDate={_filterVm.EndDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}");
+        }
+
+        if (categoryId.HasValue)
+        {
+            queryParts.Add($"categoryId={categoryId.Value:D}");
+        }
+
+        if (type.HasValue)
+        {
+            queryParts.Add($"type={type.Value}");
+        }
+
+        return queryParts.Count > 0
+            ? $"transactions?{string.Join("&", queryParts)}"
+            : "transactions";
+    }
+
     private static string GetCategoryKey(Guid? categoryId) =>
         categoryId?.ToString() ?? "__uncategorized__";
 
@@ -529,6 +689,22 @@
         amount >= 0m
             ? $"+€{amount.ToString("N2", CultureInfo.InvariantCulture)}"
             : $"-€{Math.Abs(amount).ToString("N2", CultureInfo.InvariantCulture)}";
+
+    private static string FormatDeltaPercent(decimal delta) =>
+        delta >= 0m
+            ? $"+{delta.ToString("0.0", CultureInfo.InvariantCulture)}%"
+            : $"{delta.ToString("0.0", CultureInfo.InvariantCulture)}%";
+
+    private static string GetDeltaBadgeClass(decimal delta, bool higherIsBetter)
+    {
+        if (delta == 0m)
+        {
+            return "bg-secondary";
+        }
+
+        var isPositiveOutcome = higherIsBetter ? delta > 0m : delta < 0m;
+        return isPositiveOutcome ? "bg-success-subtle text-success" : "bg-danger-subtle text-danger";
+    }
 
     public void Dispose()
     {

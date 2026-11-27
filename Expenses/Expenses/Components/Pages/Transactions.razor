@@ -279,6 +279,18 @@ else
     [CascadingParameter]
     private Task<AuthenticationState>? AuthStateTask { get; set; }
 
+    [SupplyParameterFromQuery(Name = "startDate")]
+    public string? QueryStartDate { get; set; }
+
+    [SupplyParameterFromQuery(Name = "endDate")]
+    public string? QueryEndDate { get; set; }
+
+    [SupplyParameterFromQuery(Name = "categoryId")]
+    public Guid? QueryCategoryId { get; set; }
+
+    [SupplyParameterFromQuery(Name = "type")]
+    public string? QueryType { get; set; }
+
     private string? _userId;
     private List<CategoryDto> _categories = [];
     private List<TransactionDto> _transactions = [];
@@ -352,10 +364,50 @@ else
 
                 if (!string.IsNullOrEmpty(_userId))
                 {
+                    ApplyQueryParameters();
                     await LoadCategoriesAsync();
                     await LoadTransactionsAsync();
                 }
             }
+        }
+    }
+
+    private void ApplyQueryParameters()
+    {
+        var hasCustomDates = false;
+
+        if (!string.IsNullOrWhiteSpace(QueryStartDate) &&
+            DateOnly.TryParseExact(QueryStartDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedStart))
+        {
+            _filterVm.StartDate = parsedStart;
+            hasCustomDates = true;
+        }
+        else if (string.Equals(QueryStartDate, "all", StringComparison.OrdinalIgnoreCase))
+        {
+            _filterVm.ApplyPreset(TransactionFilterViewModel.PresetAllTime);
+        }
+
+        if (!string.IsNullOrWhiteSpace(QueryEndDate) &&
+            DateOnly.TryParseExact(QueryEndDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedEnd))
+        {
+            _filterVm.EndDate = parsedEnd;
+            hasCustomDates = true;
+        }
+
+        if (hasCustomDates)
+        {
+            _filterVm.DatePreset = TransactionFilterViewModel.PresetCustom;
+        }
+
+        if (QueryCategoryId.HasValue)
+        {
+            _filterVm.SelectedCategoryIds = [QueryCategoryId.Value];
+        }
+
+        if (!string.IsNullOrWhiteSpace(QueryType) &&
+            Enum.TryParse<TransactionType>(QueryType, ignoreCase: true, out var parsedType))
+        {
+            _filterVm.SelectedTypes = [parsedType];
         }
     }
 
