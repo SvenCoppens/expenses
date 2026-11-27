@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Bunit;
 using Bunit.TestDoubles;
 using Expenses.Services.Categories;
+using Expenses.Services.Csv;
 using Expenses.Services.Transactions;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
@@ -13,6 +14,7 @@ public abstract class BunitTestContext : TestContext
     protected TestAuthorizationContext AuthContext { get; }
     protected ICategoryService MockCategoryService { get; }
     protected ITransactionService MockTransactionService { get; }
+    protected ICsvImportService MockCsvImportService { get; }
 
     public const string DefaultUserId = "test-user-guid-123";
 
@@ -24,9 +26,11 @@ public abstract class BunitTestContext : TestContext
 
         MockCategoryService = Substitute.For<ICategoryService>();
         MockTransactionService = Substitute.For<ITransactionService>();
+        MockCsvImportService = Substitute.For<ICsvImportService>();
 
         Services.AddSingleton(MockCategoryService);
         Services.AddSingleton(MockTransactionService);
+        Services.AddSingleton(MockCsvImportService);
 
         // Suppress JSInterop calls by default
         JSInterop.Mode = JSRuntimeMode.Loose;

@@ -5,6 +5,7 @@ using Expenses.Components;
 using Expenses.Components.Account;
 using Expenses.Data;
 using Expenses.Services.Categories;
+using Expenses.Services.Csv;
 using Expenses.Services.Transactions;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -53,6 +54,8 @@ builder.Services.AddSingleton<IEmailSender<ApplicationUser>, IdentityNoOpEmailSe
 // Application domain services
 builder.Services.AddScoped<ICategoryService, CategoryService>();
 builder.Services.AddScoped<ITransactionService, TransactionService>();
+builder.Services.AddSingleton<ICsvTransactionParser, CsvTransactionParser>();
+builder.Services.AddScoped<ICsvImportService, CsvImportService>();
 
 var app = builder.Build();
 

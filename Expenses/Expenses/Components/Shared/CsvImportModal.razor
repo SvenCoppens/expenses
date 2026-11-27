@@ -1,0 +1,379 @@
+@using System.Globalization
+@using Microsoft.AspNetCore.Components.Forms
+@using Expenses.Models.DTOs
+@using Expenses.Models.Enums
+@using Expenses.Services.Csv
+
+@inject ICsvImportService CsvImportService
+
+@if (_isOpen)
+{
+    <div class="modal fade show d-block csv-import-modal" tabindex="-1" role="dialog" style="background-color: rgba(0,0,0,0.5);">
+        <div class="modal-dialog modal-xl modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Import Transactions from CSV</h5>
+                    <button type="button" class="btn-close" aria-label="Close" disabled="@_isBusy" @onclick="Hide"></button>
+                </div>
+                <div class="modal-body">
+                    @if (!string.IsNullOrEmpty(_errorMessage))
+                    {
+                        <div class="alert alert-danger" role="alert">
+                            @_errorMessage
+                        </div>
+                    }
+
+                    @if (_preview is null)
+                    {
+                        <div class="mb-3">
+                            <label for="csv-file-input" class="form-label fw-semibold">Select CSV File</label>
+                            <InputFile id="csv-file-input" class="form-control" accept=".csv,text/csv" OnChange="HandleFileSelectedAsync" disabled="@_isBusy" />
+                            <div class="form-text mt-2">
+                                Supports both:
+                                <ul class="mb-0 mt-1">
+                                    <li><strong>Side-by-side Budget Sheet</strong> (Expenses &amp; Income tables with Date, Amount, Description, Category)</li>
+                                    <li><strong>Standard CSV</strong> (<code>Date, Amount, Description, Category, Subcategory, TransactionType</code>)</li>
+                                </ul>
+                            </div>
+                        </div>
+
+                        @if (_isBusy)
+                        {
+                            <div class="d-flex align-items-center gap-2 text-primary mt-3">
+                                <div class="spinner-border spinner-border-sm" role="status"></div>
+                                <span>Parsing CSV and checking for duplicates...</span>
+                            </div>
+                        }
+                    }
+                    else
+                    {
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                            <div class="d-flex flex-wrap gap-2 align-items-center">
+                                <span class="badge bg-secondary">
+                                    Format: @(_preview.DetectedFormat == CsvImportFormat.SideBySideBudgetSheet ? "Side-by-Side Budget Sheet" : "Standard CSV")
+                                </span>
+                                <span class="badge bg-primary">
+                                    @_preview.Rows.Count parsed
+                                </span>
+                                <span class="badge bg-success">
+                                    @_selectedStagingIds.Count selected
+                                </span>
+                                @if (_duplicateCount > 0)
+                                {
+                                    <span class="badge bg-warning text-dark">
+                                        @_duplicateCount suspected duplicate(s)
+                                    </span>
+                                }
+                            </div>
+                            <button type="button" class="btn btn-outline-secondary btn-sm" disabled="@_isBusy" @onclick="ResetUpload">
+                                Choose Different File
+                            </button>
+                        </div>
+
+                        @if (_preview.CategoriesToCreate.Count > 0)
+                        {
+                            <div class="alert alert-info py-2 small">
+                                <strong>New categories to auto-create:</strong>
+                                @string.Join(", ", _preview.CategoriesToCreate)
+                            </div>
+                        }
+
+                        @if (_preview.Warnings.Count > 0)
+                        {
+                            <div class="alert alert-warning py-2 small">
+                                <strong>@_preview.Warnings.Count row warning(s):</strong>
+                                <ul class="mb-0 mt-1">
+                                    @foreach (var warning in _preview.Warnings.Take(5))
+                                    {
+                                        <li>@warning</li>
+                                    }
+                                    @if (_preview.Warnings.Count > 5)
+                                    {
+                                        <li>...and @(_preview.Warnings.Count - 5) more.</li>
+                                    }
+                                </ul>
+                            </div>
+                        }
+
+                        @if (_preview.Rows.Count == 0)
+                        {
+                            <div class="alert alert-warning">
+                                No valid transaction rows were found in this CSV file.
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="table-responsive" style="max-height: 420px;">
+                                <table class="table table-sm table-hover align-middle">
+                                    <thead class="table-light sticky-top">
+                                        <tr>
+                                            <th style="width: 36px;">
+                                                <input type="checkbox"
+                                                       class="form-check-input"
+                                                       checked="@(_selectedStagingIds.Count == _preview.Rows.Count && _preview.Rows.Count > 0)"
+                                                       @onchange="ToggleSelectAll" />
+                                            </th>
+                                            <th>Date</th>
+                                            <th>Type</th>
+                                            <th>Description</th>
+                                            <th>Category</th>
+                                            <th class="text-end">Amount</th>
+                                            <th>Status</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var row in _preview.Rows)
+                                        {
+                                            var isSelected = _selectedStagingIds.Contains(row.StagingId);
+                                            <tr @key="row.StagingId" class="@(row.IsDuplicate ? "table-warning" : string.Empty)">
+                                                <td>
+                                                    <input type="checkbox"
+                                                           class="form-check-input"
+                                                           checked="@isSelected"
+                                                           @onchange="e => ToggleRow(row.StagingId, (bool)(e.Value ?? false))" />
+                                                </td>
+                                                <td class="text-nowrap">@row.Transaction.Date.ToString("yyyy-MM-dd")</td>
+                                                <td>
+                                                    @if (row.Transaction.Type == TransactionType.Income)
+                                                    {
+                                                        <span class="badge bg-success">Income</span>
+                                                    }
+                                                    else if (row.Transaction.Type == TransactionType.Transfer)
+                                                    {
+                                                        <span class="badge bg-info text-dark">Transfer</span>
+                                                    }
+                                                    else
+                                                    {
+                                                        <span class="badge bg-danger">Expense</span>
+                                                    }
+                                                </td>
+                                                <td>@row.Transaction.Description</td>
+                                                <td>
+                                                    @if (!string.IsNullOrWhiteSpace(row.Transaction.CategoryName))
+                                                    {
+                                                        <span>@row.Transaction.CategoryName</span>
+                                                        @if (!string.IsNullOrWhiteSpace(row.Transaction.SubcategoryName))
+                                                        {
+                                                            <span class="text-muted"> / @row.Transaction.SubcategoryName</span>
+                                                        }
+                                                        @if (_newCategorySet.Contains(row.Transaction.CategoryName))
+                                                        {
+                                                            <span class="badge bg-info text-dark ms-1">New</span>
+                                                        }
+                                                    }
+                                                    else
+                                                    {
+                                                        <span class="text-muted">-</span>
+                                                    }
+                                                </td>
+                                                <td class="text-end text-nowrap">
+                                                    €@row.Transaction.Amount.ToString("N2", CultureInfo.InvariantCulture)
+                                                </td>
+                                                <td>
+                                                    @if (row.IsDuplicate)
+                                                    {
+                                                        <span class="badge bg-warning text-dark" title="@row.DuplicateReason">Duplicate</span>
+                                                    }
+                                                    else
+                                                    {
+                                                        <span class="badge bg-success-subtle text-success border border-success-subtle">Ready</span>
+                                                    }
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+                    }
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" disabled="@_isBusy" @onclick="Hide">Cancel</button>
+                    @if (_preview is not null && _preview.Rows.Count > 0)
+                    {
+                        <button type="button"
+                                class="btn btn-primary"
+                                disabled="@(_isBusy || _selectedStagingIds.Count == 0)"
+                                @onclick="HandleConfirmImportAsync">
+                            @if (_isBusy)
+                            {
+                                <span class="spinner-border spinner-border-sm me-1" role="status"></span>
+                            }
+                            Confirm Import (@_selectedStagingIds.Count)
+                        </button>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter]
+    public string? UserId { get; set; }
+
+    [Parameter]
+    public EventCallback<CsvImportResult> OnImportCompleted { get; set; }
+
+    private bool _isOpen;
+    private bool _isBusy;
+    private string? _errorMessage;
+    private CsvImportPreviewResult? _preview;
+    private HashSet<Guid> _selectedStagingIds = [];
+    private HashSet<string> _newCategorySet = new(StringComparer.OrdinalIgnoreCase);
+    private int _duplicateCount;
+
+    public void Show()
+    {
+        ResetUpload();
+        _isOpen = true;
+        StateHasChanged();
+    }
+
+    public void Hide()
+    {
+        if (_isBusy)
+        {
+            return;
+        }
+
+        _isOpen = false;
+        ResetUpload();
+        StateHasChanged();
+    }
+
+    private void ResetUpload()
+    {
+        _errorMessage = null;
+        _preview = null;
+        _selectedStagingIds.Clear();
+        _newCategorySet.Clear();
+        _duplicateCount = 0;
+    }
+
+    private async Task HandleFileSelectedAsync(InputFileChangeEventArgs e)
+    {
+        _errorMessage = null;
+        var file = e.File;
+        if (file is null)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(UserId))
+        {
+            _errorMessage = "You must be signed in to import transactions.";
+            return;
+        }
+
+        if (file.Size > Expenses.Services.Csv.CsvImportService.MaxFileSizeBytes)
+        {
+            _errorMessage = "CSV file size exceeds the 5 MB limit.";
+            return;
+        }
+
+        _isBusy = true;
+        try
+        {
+            await using var stream = file.OpenReadStream(Expenses.Services.Csv.CsvImportService.MaxFileSizeBytes);
+            using var memoryStream = new MemoryStream();
+            await stream.CopyToAsync(memoryStream);
+            memoryStream.Position = 0;
+
+            var result = await CsvImportService.PreviewImportAsync(UserId, memoryStream, file.Name, file.Size);
+            if (!result.IsSuccess || result.Value is null)
+            {
+                _errorMessage = result.ErrorMessage ?? "Failed to parse CSV file.";
+                return;
+            }
+
+            _preview = result.Value;
+            _selectedStagingIds = _preview.Rows
+                .Where(r => r.SelectedByDefault)
+                .Select(r => r.StagingId)
+                .ToHashSet();
+            _newCategorySet = new HashSet<string>(_preview.CategoriesToCreate, StringComparer.OrdinalIgnoreCase);
+            _duplicateCount = _preview.Rows.Count(r => r.IsDuplicate);
+        }
+        catch (Exception)
+        {
+            _errorMessage = "Could not read the selected CSV file.";
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private void ToggleRow(Guid stagingId, bool isChecked)
+    {
+        if (isChecked)
+        {
+            _selectedStagingIds.Add(stagingId);
+        }
+        else
+        {
+            _selectedStagingIds.Remove(stagingId);
+        }
+    }
+
+    private void ToggleSelectAll(ChangeEventArgs e)
+    {
+        if (_preview is null)
+        {
+            return;
+        }
+
+        var isChecked = e.Value is bool b && b;
+        if (isChecked)
+        {
+            _selectedStagingIds = _preview.Rows.Select(r => r.StagingId).ToHashSet();
+        }
+        else
+        {
+            _selectedStagingIds.Clear();
+        }
+    }
+
+    private async Task HandleConfirmImportAsync()
+    {
+        if (_preview is null || string.IsNullOrWhiteSpace(UserId) || _selectedStagingIds.Count == 0)
+        {
+            return;
+        }
+
+        _errorMessage = null;
+        _isBusy = true;
+        try
+        {
+            var selectedTransactions = _preview.Rows
+                .Where(r => _selectedStagingIds.Contains(r.StagingId))
+                .Select(r => r.Transaction)
+                .ToList();
+
+            var result = await CsvImportService.ConfirmImportAsync(
+                UserId,
+                selectedTransactions,
+                _preview.Rows.Count);
+
+            if (!result.IsSuccess || result.Value is null)
+            {
+                _errorMessage = result.ErrorMessage ?? "Failed to import transactions.";
+                return;
+            }
+
+            var importResult = result.Value;
+            _isOpen = false;
+            ResetUpload();
+
+            if (OnImportCompleted.HasDelegate)
+            {
+                await OnImportCompleted.InvokeAsync(importResult);
+            }
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+}

@@ -32,6 +32,14 @@
     </div>
 }
 
+@if (!string.IsNullOrEmpty(_successMessage))
+{
+    <div class="alert alert-success alert-dismissible fade show" role="alert">
+        <span>@_successMessage</span>
+        <button type="button" class="btn-close" aria-label="Close" @onclick="() => _successMessage = null"></button>
+    </div>
+}
+
 <!-- Filter Toolbar -->
 <div class="card mb-3 p-3 bg-light shadow-sm">
     <div class="row g-2 align-items-end">
@@ -122,6 +130,9 @@
     <div class="d-flex align-items-center gap-2">
         <button type="button" class="btn btn-primary" @onclick="OpenAddTransactionModal">
             <span class="bi bi-plus-lg"></span> + Add Transaction
+        </button>
+        <button type="button" class="btn btn-outline-primary" @onclick="OpenCsvImportModal">
+            <span class="bi bi-upload"></span> Import CSV
         </button>
         @if (_selectedIds.Count > 0)
         {
@@ -263,6 +274,7 @@ else
 }
 
 <AddTransactionModal @ref="_addModal" Categories="_categories" OnTransactionCreated="HandleTransactionCreatedAsync" />
+<CsvImportModal @ref="_csvImportModal" UserId="@_userId" OnImportCompleted="HandleCsvImportCompletedAsync" />
 <ConfirmDialog @ref="_confirmSingleDialog" OnConfirmed="HandleSingleDeleteConfirmedAsync" OnCancel="HandleSingleDeleteCanceled" />
 <ConfirmDialog @ref="_confirmBulkDialog" OnConfirmed="HandleBulkDeleteConfirmedAsync" />
 
@@ -277,11 +289,13 @@ else
     private TransactionFilterViewModel _filterVm = new();
     private bool _isLoading;
     private string? _errorMessage;
+    private string? _successMessage;
 
     private Guid? _editingId;
     private TransactionRowEditModel? _editRow;
 
     private AddTransactionModal? _addModal;
+    private CsvImportModal? _csvImportModal;
     private ConfirmDialog? _confirmSingleDialog;
     private ConfirmDialog? _confirmBulkDialog;
     private Guid? _singleTransactionToDeleteId;
@@ -586,6 +600,22 @@ else
         {
             _selectedIds.Clear();
         }
+    }
+
+    private void OpenCsvImportModal()
+    {
+        _successMessage = null;
+        _csvImportModal?.Show();
+    }
+
+    private async Task HandleCsvImportCompletedAsync(CsvImportResult result)
+    {
+        await LoadCategoriesAsync();
+        await LoadTransactionsAsync();
+        _successMessage = $"Imported {result.ImportedCount} transaction(s)" +
+                          (result.CreatedCategoriesCount > 0
+                              ? $" and created {result.CreatedCategoriesCount} new categor{(result.CreatedCategoriesCount == 1 ? "y" : "ies")}."
+                              : ".");
     }
 
     private void OnEditDateChanged(ChangeEventArgs e)
