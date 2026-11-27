@@ -1,0 +1,127 @@
+@typeparam TValue where TValue : notnull
+
+<div class="position-relative">
+    <button type="button"
+            id="@Id"
+            class="form-select form-select-sm text-start text-truncate"
+            aria-expanded="@_isOpen"
+            @onclick="ToggleDropdown">
+        @GetButtonLabel()
+    </button>
+
+    @if (_isOpen)
+    {
+        <div class="position-fixed top-0 start-0 w-100 h-100"
+             style="z-index: 1040;"
+             @onclick="CloseDropdown"></div>
+
+        <div class="dropdown-menu show w-100 shadow-sm p-2"
+             style="z-index: 1050; max-height: 260px; overflow-y: auto; min-width: 210px;">
+            @if (SelectedValues.Count > 0)
+            {
+                <div class="d-flex justify-content-between align-items-center pb-1 mb-1 border-bottom">
+                    <span class="small text-muted">@SelectedValues.Count selected</span>
+                    <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" @onclick="ClearAllAsync">
+                        Clear
+                    </button>
+                </div>
+            }
+
+            @if (Options.Count == 0)
+            {
+                <div class="small text-muted px-2 py-1">No options available</div>
+            }
+            else
+            {
+                @foreach (var option in Options)
+                {
+                    var isChecked = SelectedValues.Contains(option.Value);
+                    var inputId = $"{Id}-opt-{option.Key}";
+                    <div class="form-check @(option.IsIndented ? "ms-3" : string.Empty)">
+                        <input type="checkbox"
+                               class="form-check-input"
+                               id="@inputId"
+                               checked="@isChecked"
+                               @onchange="e => ToggleOptionAsync(option.Value, (bool)(e.Value ?? false))" />
+                        <label class="form-check-label small d-block text-truncate" for="@inputId">
+                            @option.Label
+                        </label>
+                    </div>
+                }
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter]
+    public string Id { get; set; } = $"multi-select-{Guid.NewGuid():N}";
+
+    [Parameter]
+    public string AllLabel { get; set; } = "All";
+
+    [Parameter]
+    public IReadOnlyList<MultiSelectOption<TValue>> Options { get; set; } = [];
+
+    [Parameter]
+    public HashSet<TValue> SelectedValues { get; set; } = [];
+
+    [Parameter]
+    public EventCallback<HashSet<TValue>> SelectedValuesChanged { get; set; }
+
+    private bool _isOpen;
+
+    private void ToggleDropdown() => _isOpen = !_isOpen;
+
+    private void CloseDropdown() => _isOpen = false;
+
+    private string GetButtonLabel()
+    {
+        if (SelectedValues.Count == 0)
+        {
+            return AllLabel;
+        }
+
+        if (SelectedValues.Count == 1)
+        {
+            var single = SelectedValues.First();
+            var match = Options.FirstOrDefault(o => EqualityComparer<TValue>.Default.Equals(o.Value, single));
+            return match?.Label ?? "1 selected";
+        }
+
+        return $"{SelectedValues.Count} selected";
+    }
+
+    private async Task ToggleOptionAsync(TValue value, bool isChecked)
+    {
+        if (isChecked)
+        {
+            SelectedValues.Add(value);
+        }
+        else
+        {
+            SelectedValues.Remove(value);
+        }
+
+        if (SelectedValuesChanged.HasDelegate)
+        {
+            await SelectedValuesChanged.InvokeAsync(SelectedValues);
+        }
+    }
+
+    private async Task ClearAllAsync()
+    {
+        SelectedValues.Clear();
+        if (SelectedValuesChanged.HasDelegate)
+        {
+            await SelectedValuesChanged.InvokeAsync(SelectedValues);
+        }
+    }
+
+    public sealed record MultiSelectOption<T>(
+        T Value,
+        string Label,
+        string Key,
+        bool IsIndented = false
+    );
+}
