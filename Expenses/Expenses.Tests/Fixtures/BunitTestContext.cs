@@ -3,6 +3,7 @@ using Bunit;
 using Bunit.TestDoubles;
 using Expenses.Services.Categories;
 using Expenses.Services.Csv;
+using Expenses.Services.Dashboard;
 using Expenses.Services.Json;
 using Expenses.Services.Transactions;
 using Microsoft.Extensions.DependencyInjection;
@@ -17,6 +18,7 @@ public abstract class BunitTestContext : TestContext
     protected ITransactionService MockTransactionService { get; }
     protected ICsvImportService MockCsvImportService { get; }
     protected IJsonImportService MockJsonImportService { get; }
+    protected IDashboardService MockDashboardService { get; }
 
     public const string DefaultUserId = "test-user-guid-123";
 
@@ -30,11 +32,13 @@ public abstract class BunitTestContext : TestContext
         MockTransactionService = Substitute.For<ITransactionService>();
         MockCsvImportService = Substitute.For<ICsvImportService>();
         MockJsonImportService = Substitute.For<IJsonImportService>();
+        MockDashboardService = Substitute.For<IDashboardService>();
 
         Services.AddSingleton(MockCategoryService);
         Services.AddSingleton(MockTransactionService);
         Services.AddSingleton(MockCsvImportService);
         Services.AddSingleton(MockJsonImportService);
+        Services.AddSingleton(MockDashboardService);
 
         // Suppress JSInterop calls by default
         JSInterop.Mode = JSRuntimeMode.Loose;

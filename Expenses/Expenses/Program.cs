@@ -7,6 +7,7 @@ using Expenses.Data;
 using Expenses.Endpoints;
 using Expenses.Services.Categories;
 using Expenses.Services.Csv;
+using Expenses.Services.Dashboard;
 using Expenses.Services.Json;
 using Expenses.Services.Transactions;
 
@@ -56,6 +57,7 @@ builder.Services.AddSingleton<IEmailSender<ApplicationUser>, IdentityNoOpEmailSe
 // Application domain services
 builder.Services.AddScoped<ICategoryService, CategoryService>();
 builder.Services.AddScoped<ITransactionService, TransactionService>();
+builder.Services.AddScoped<IDashboardService, DashboardService>();
 builder.Services.AddSingleton<ICsvTransactionParser, CsvTransactionParser>();
 builder.Services.AddScoped<ICsvImportService, CsvImportService>();
 builder.Services.AddSingleton<IJsonTransactionParser, JsonTransactionParser>();

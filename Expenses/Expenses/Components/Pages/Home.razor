@@ -1,7 +1,538 @@
 ﻿@page "/"
+@rendermode InteractiveServer
+@implements IDisposable
 
-<PageTitle>Home</PageTitle>
+@using System.Globalization
+@using System.Security.Claims
+@using Microsoft.AspNetCore.Components.Authorization
+@using Expenses.Models.DTOs
+@using Expenses.Models.Enums
+@using Expenses.Models.ViewModels
+@using Expenses.Services.Dashboard
 
-<h1>Hello, world!</h1>
+@inject IDashboardService DashboardService
 
-Welcome to your new app.
+<PageTitle>Dashboard - Expenses</PageTitle>
+
+<AuthorizeView>
+    <Authorized>
+        <div class="d-flex justify-content-between align-items-center mb-4">
+            <div>
+                <h2 class="mb-0">Dashboard</h2>
+                <small class="text-muted">Financial overview and category spending breakdown</small>
+            </div>
+            <a href="transactions" class="btn btn-outline-primary btn-sm">View Transactions</a>
+        </div>
+
+        @if (!string.IsNullOrEmpty(_errorMessage))
+        {
+            <div class="alert alert-danger alert-dismissible fade show" role="alert">
+                <span>@_errorMessage</span>
+                <button type="button" class="btn-close" aria-label="Close" @onclick="() => _errorMessage = null"></button>
+            </div>
+        }
+
+        <!-- Timeframe Filter Bar -->
+        <div class="card mb-4 p-3 bg-light shadow-sm">
+            <div class="row g-2 align-items-end">
+                <div class="col-md-3">
+                    <label class="form-label small" for="dashboard-preset-select">Timeframe</label>
+                    <select id="dashboard-preset-select" class="form-select form-select-sm" @bind="_filterVm.DatePreset" @bind:after="OnPresetChangedAsync">
+                        <option value="@DashboardFilterViewModel.PresetThisMonth">This Month</option>
+                        <option value="@DashboardFilterViewModel.PresetLastMonth">Last Month</option>
+                        <option value="@DashboardFilterViewModel.PresetLast3Months">Last 3 Months</option>
+                        <option value="@DashboardFilterViewModel.PresetLast6Months">Last 6 Months</option>
+                        <option value="@DashboardFilterViewModel.PresetYearToDate">Year to Date</option>
+                        <option value="@DashboardFilterViewModel.PresetLastYear">Last Year</option>
+                        <option value="@DashboardFilterViewModel.PresetAllTime">All Time</option>
+                        <option value="@DashboardFilterViewModel.PresetCustom">Custom</option>
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small" for="dashboard-start-date">From</label>
+                    <input type="date" id="dashboard-start-date" class="form-control form-control-sm" @bind="_filterVm.StartDate" @bind:after="OnDateInputChangedAsync" />
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small" for="dashboard-end-date">To</label>
+                    <input type="date" id="dashboard-end-date" class="form-control form-control-sm" @bind="_filterVm.EndDate" @bind:after="OnDateInputChangedAsync" />
+                </div>
+                <div class="col-md-3 text-md-end">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="ResetFiltersAsync">Reset to This Month</button>
+                </div>
+            </div>
+        </div>
+
+        @if (_isLoading && _summary is null)
+        {
+            <div class="text-center py-5">
+                <div class="spinner-border text-primary" role="status">
+                    <span class="visually-hidden">Loading dashboard...</span>
+                </div>
+            </div>
+        }
+        else if (_summary is not null)
+        {
+            <!-- KPI Summary Cards -->
+            <div class="row g-3 mb-4" data-testid="kpi-cards">
+                <div class="col-12 col-sm-6 col-xl-3">
+                    <div class="card p-3 shadow-sm border-success h-100">
+                        <div class="small text-success fw-semibold mb-1">Total Income</div>
+                        <div class="h4 text-success mb-1" data-testid="kpi-total-income">+@FormatCurrency(_summary.TotalIncome)</div>
+                        @if (_summary.MonthCount > 1)
+                        {
+                            <div class="small text-muted" data-testid="kpi-avg-income">
+                                Avg: @FormatCurrency(_summary.AverageMonthlyIncome) / mo
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="small text-muted">@_summary.IncomeCount income entries</div>
+                        }
+                    </div>
+                </div>
+
+                <div class="col-12 col-sm-6 col-xl-3">
+                    <div class="card p-3 shadow-sm border-danger h-100">
+                        <div class="small text-danger fw-semibold mb-1">Total Expenses</div>
+                        <div class="h4 text-danger mb-1" data-testid="kpi-total-expenses">-@FormatCurrency(_summary.TotalExpenses)</div>
+                        @if (_summary.MonthCount > 1)
+                        {
+                            <div class="small text-muted" data-testid="kpi-avg-expenses">
+                                Avg: @FormatCurrency(_summary.AverageMonthlyExpenses) / mo
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="small text-muted">@_summary.ExpenseCount expense entries</div>
+                        }
+                    </div>
+                </div>
+
+                <div class="col-12 col-sm-6 col-xl-3">
+                    @{
+                        var netPositive = _summary.NetSaved >= 0;
+                        var netBorderClass = netPositive ? "border-primary" : "border-danger";
+                        var netTextClass = netPositive ? "text-primary" : "text-danger";
+                    }
+                    <div class="card p-3 shadow-sm @netBorderClass h-100">
+                        <div class="small @netTextClass fw-semibold mb-1">Net Saved</div>
+                        <div class="h4 @netTextClass mb-1" data-testid="kpi-net-saved">@FormatSignedCurrency(_summary.NetSaved)</div>
+                        @if (_summary.MonthCount > 1)
+                        {
+                            <div class="small text-muted" data-testid="kpi-avg-saved">
+                                Avg: @FormatSignedCurrency(_summary.AverageMonthlySaved) / mo
+                            </div>
+                        }
+                        else if (_summary.TotalIncome > 0)
+                        {
+                            var savingsRate = decimal.Round((_summary.NetSaved / _summary.TotalIncome) * 100m, 1, MidpointRounding.AwayFromZero);
+                            <div class="small text-muted">Savings rate: @savingsRate.ToString("0.0", CultureInfo.InvariantCulture)%</div>
+                        }
+                        else
+                        {
+                            <div class="small text-muted">Income minus expenses</div>
+                        }
+                    </div>
+                </div>
+
+                <div class="col-12 col-sm-6 col-xl-3">
+                    <div class="card p-3 shadow-sm border-secondary h-100">
+                        <div class="small text-muted fw-semibold mb-1">Transactions</div>
+                        <div class="h4 mb-1" data-testid="kpi-tx-count">@_summary.TransactionCount</div>
+                        <div class="small text-muted">
+                            @_summary.ExpenseCount expenses · @_summary.IncomeCount income
+                            @if (_summary.MonthCount > 1)
+                            {
+                                <span class="badge bg-secondary ms-1" data-testid="kpi-month-count">@_summary.MonthCount months</span>
+                            }
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="row g-4">
+                <!-- Category Spending Breakdown & Subcategory Drill-Down -->
+                <div class="col-12 col-lg-7">
+                    <div class="card shadow-sm h-100">
+                        <div class="card-header bg-white d-flex justify-content-between align-items-center py-3">
+                            <div>
+                                <h5 class="mb-0">Spending by Category</h5>
+                                <small class="text-muted">Click any category to drill down into subcategories</small>
+                            </div>
+                            @if (_summary.CategoryBreakdown.Count > 0)
+                            {
+                                <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="ToggleAllCategories">
+                                    @(_expandedCategories.Count == _summary.CategoryBreakdown.Count ? "Collapse All" : "Expand All")
+                                </button>
+                            }
+                        </div>
+                        <div class="card-body">
+                            @if (_summary.CategoryBreakdown.Count == 0)
+                            {
+                                <div class="text-center text-muted py-4" data-testid="empty-category-breakdown">
+                                    <p class="mb-2">No expenses recorded for the selected timeframe.</p>
+                                    <a href="transactions" class="btn btn-sm btn-primary">Add or Import Transactions</a>
+                                </div>
+                            }
+                            else
+                            {
+                                <!-- Stacked Share Bar -->
+                                <div class="stacked-bar mb-4" role="img" aria-label="Category spending distribution">
+                                    @foreach (var cat in _summary.CategoryBreakdown)
+                                    {
+                                        var widthPct = cat.Percentage.ToString("0.0", CultureInfo.InvariantCulture);
+                                        <div class="stacked-bar-segment"
+                                             style="width: @widthPct%; background-color: @cat.ColorCode;"
+                                             title="@cat.CategoryName: @FormatCurrency(cat.TotalAmount) (@widthPct%)">
+                                        </div>
+                                    }
+                                </div>
+
+                                <!-- Category List with Drill-Down -->
+                                <div class="list-group list-group-flush" data-testid="category-breakdown-list">
+                                    @foreach (var cat in _summary.CategoryBreakdown)
+                                    {
+                                        var key = GetCategoryKey(cat.CategoryId);
+                                        var isExpanded = _expandedCategories.Contains(key);
+                                        var pctString = cat.Percentage.ToString("0.0", CultureInfo.InvariantCulture);
+
+                                        <div class="list-group-item px-0 py-3">
+                                            <button type="button"
+                                                    class="btn btn-link text-decoration-none text-dark w-100 text-start p-0 category-toggle-btn"
+                                                    aria-expanded="@isExpanded"
+                                                    data-testid="category-row-@cat.CategoryName"
+                                                    @onclick="() => ToggleCategory(key)">
+                                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                                    <div class="d-flex align-items-center gap-2">
+                                                        <span class="category-dot" style="background-color: @cat.ColorCode;"></span>
+                                                        <span class="fw-semibold">@cat.CategoryName</span>
+                                                        <span class="badge bg-light text-secondary border">@cat.TransactionCount</span>
+                                                    </div>
+                                                    <div class="text-end">
+                                                        <span class="fw-bold">@FormatCurrency(cat.TotalAmount)</span>
+                                                        <span class="text-muted small ms-1">(@pctString%)</span>
+                                                        <span class="ms-2 small text-muted">@(isExpanded ? "▾" : "▸")</span>
+                                                    </div>
+                                                </div>
+                                                <div class="progress" style="height: 6px;">
+                                                    <div class="progress-bar"
+                                                         role="progressbar"
+                                                         style="width: @pctString%; background-color: @cat.ColorCode;"
+                                                         aria-valuenow="@pctString"
+                                                         aria-valuemin="0"
+                                                         aria-valuemax="100">
+                                                    </div>
+                                                </div>
+                                                @if (_summary.MonthCount > 1)
+                                                {
+                                                    <div class="small text-muted mt-1">
+                                                        Monthly avg: @FormatCurrency(cat.MonthlyAverage) / mo
+                                                    </div>
+                                                }
+                                            </button>
+
+                                            @if (isExpanded && cat.Subcategories.Count > 0)
+                                            {
+                                                <div class="subcategory-panel mt-3 ps-3 border-start border-2"
+                                                     style="border-color: @cat.ColorCode !important;"
+                                                     data-testid="subcategory-drilldown-@cat.CategoryName">
+                                                    @foreach (var sub in cat.Subcategories)
+                                                    {
+                                                        var subPctString = sub.PercentageOfParent.ToString("0.0", CultureInfo.InvariantCulture);
+                                                        <div class="mb-2">
+                                                            <div class="d-flex justify-content-between align-items-center small">
+                                                                <div>
+                                                                    <span class="fw-medium">@sub.SubcategoryName</span>
+                                                                    <span class="text-muted ms-1">(@sub.TransactionCount)</span>
+                                                                </div>
+                                                                <div>
+                                                                    <span class="fw-semibold">@FormatCurrency(sub.TotalAmount)</span>
+                                                                    <span class="text-muted ms-1">@subPctString% of @cat.CategoryName</span>
+                                                                </div>
+                                                            </div>
+                                                            <div class="progress mt-1" style="height: 4px;">
+                                                                <div class="progress-bar"
+                                                                     role="progressbar"
+                                                                     style="width: @subPctString%; background-color: @sub.ColorCode; opacity: 0.8;">
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    }
+                                                </div>
+                                            }
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Right Column: Monthly Trend & Recent Transactions -->
+                <div class="col-12 col-lg-5 d-flex flex-column gap-4">
+                    <!-- Monthly Cashflow Trend -->
+                    <div class="card shadow-sm">
+                        <div class="card-header bg-white py-3">
+                            <h5 class="mb-0">Monthly Cashflow</h5>
+                            <small class="text-muted">Income vs. expenses per month</small>
+                        </div>
+                        <div class="card-body">
+                            @if (_summary.MonthlyTrends.Count == 0)
+                            {
+                                <div class="text-center text-muted py-3">
+                                    No cashflow data for this period.
+                                </div>
+                            }
+                            else
+                            {
+                                var maxVal = _summary.MonthlyTrends.Max(m => Math.Max(m.Income, m.Expenses));
+                                if (maxVal <= 0m) maxVal = 1m;
+
+                                <div class="d-flex flex-column gap-3" data-testid="monthly-trends-list">
+                                    @foreach (var trend in _summary.MonthlyTrends)
+                                    {
+                                        var incomeWidth = decimal.Round((trend.Income / maxVal) * 100m, 1, MidpointRounding.AwayFromZero).ToString("0.0", CultureInfo.InvariantCulture);
+                                        var expenseWidth = decimal.Round((trend.Expenses / maxVal) * 100m, 1, MidpointRounding.AwayFromZero).ToString("0.0", CultureInfo.InvariantCulture);
+                                        var savedClass = trend.Saved >= 0 ? "text-success" : "text-danger";
+
+                                        <div>
+                                            <div class="d-flex justify-content-between small mb-1">
+                                                <span class="fw-semibold">@trend.Label</span>
+                                                <span class="@savedClass fw-semibold">Net: @FormatSignedCurrency(trend.Saved)</span>
+                                            </div>
+                                            <div class="d-flex align-items-center gap-2 mb-1">
+                                                <span class="trend-label text-success">In</span>
+                                                <div class="progress flex-grow-1" style="height: 8px;">
+                                                    <div class="progress-bar bg-success" style="width: @incomeWidth%;"></div>
+                                                </div>
+                                                <span class="trend-amount text-muted">@FormatCurrency(trend.Income)</span>
+                                            </div>
+                                            <div class="d-flex align-items-center gap-2">
+                                                <span class="trend-label text-danger">Out</span>
+                                                <div class="progress flex-grow-1" style="height: 8px;">
+                                                    <div class="progress-bar bg-danger" style="width: @expenseWidth%;"></div>
+                                                </div>
+                                                <span class="trend-amount text-muted">@FormatCurrency(trend.Expenses)</span>
+                                            </div>
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    </div>
+
+                    <!-- Recent Transactions -->
+                    <div class="card shadow-sm">
+                        <div class="card-header bg-white d-flex justify-content-between align-items-center py-3">
+                            <h5 class="mb-0">Recent Transactions</h5>
+                            <a href="transactions" class="small text-decoration-none">View all &rarr;</a>
+                        </div>
+                        <div class="card-body p-0">
+                            @if (_summary.RecentTransactions.Count == 0)
+                            {
+                                <div class="text-center text-muted py-4 px-3">
+                                    No transactions in this period.
+                                </div>
+                            }
+                            else
+                            {
+                                <ul class="list-group list-group-flush" data-testid="recent-transactions-list">
+                                    @foreach (var tx in _summary.RecentTransactions)
+                                    {
+                                        var amountClass = tx.Type switch
+                                        {
+                                            TransactionType.Income => "text-success",
+                                            TransactionType.Expense => "text-danger",
+                                            _ => "text-secondary"
+                                        };
+                                        var prefix = tx.Type switch
+                                        {
+                                            TransactionType.Income => "+",
+                                            TransactionType.Expense => "-",
+                                            _ => ""
+                                        };
+
+                                        <li class="list-group-item d-flex justify-content-between align-items-center">
+                                            <div class="me-2 text-truncate">
+                                                <div class="fw-medium text-truncate">@tx.Description</div>
+                                                <div class="small text-muted">
+                                                    @tx.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+                                                    @if (!string.IsNullOrEmpty(tx.CategoryName))
+                                                    {
+                                                        <span>
+                                                            · @tx.CategoryName@(string.IsNullOrEmpty(tx.SubcategoryName) ? "" : $" > {tx.SubcategoryName}")
+                                                        </span>
+                                                    }
+                                                </div>
+                                            </div>
+                                            <span class="fw-semibold text-nowrap @amountClass">
+                                                @prefix@FormatCurrency(tx.Amount)
+                                            </span>
+                                        </li>
+                                    }
+                                </ul>
+                            }
+                        </div>
+                    </div>
+                </div>
+            </div>
+        }
+    </Authorized>
+    <NotAuthorized>
+        <div class="py-5 text-center">
+            <h1 class="display-6 mb-3">Personal Expense Tracker</h1>
+            <p class="lead text-muted mb-4">
+                Track expenses, organize categories, import bank statements, and view monthly financial insights.
+            </p>
+            <div class="d-flex justify-content-center gap-2">
+                <a href="Account/Login" class="btn btn-primary">Sign In</a>
+                <a href="Account/Register" class="btn btn-outline-secondary">Create Account</a>
+            </div>
+        </div>
+    </NotAuthorized>
+</AuthorizeView>
+
+@code {
+    [CascadingParameter]
+    private Task<AuthenticationState>? AuthenticationStateTask { get; set; }
+
+    private string? _userId;
+    private bool _isLoading = true;
+    private string? _errorMessage;
+    private DashboardSummaryDto? _summary;
+    private readonly DashboardFilterViewModel _filterVm = new();
+    private readonly HashSet<string> _expandedCategories = [];
+    private CancellationTokenSource? _loadCts;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthenticationStateTask is not null)
+        {
+            var authState = await AuthenticationStateTask;
+            _userId = authState.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        }
+
+        if (!string.IsNullOrEmpty(_userId))
+        {
+            await LoadDashboardAsync();
+        }
+        else
+        {
+            _isLoading = false;
+        }
+    }
+
+    private async Task OnPresetChangedAsync()
+    {
+        _filterVm.ApplyPreset(_filterVm.DatePreset);
+        await LoadDashboardAsync();
+    }
+
+    private async Task OnDateInputChangedAsync()
+    {
+        _filterVm.DatePreset = DashboardFilterViewModel.PresetCustom;
+        await LoadDashboardAsync();
+    }
+
+    private async Task ResetFiltersAsync()
+    {
+        _filterVm.ApplyPreset(DashboardFilterViewModel.PresetThisMonth);
+        await LoadDashboardAsync();
+    }
+
+    private async Task LoadDashboardAsync()
+    {
+        if (string.IsNullOrEmpty(_userId))
+        {
+            return;
+        }
+
+        _loadCts?.Cancel();
+        _loadCts?.Dispose();
+        _loadCts = new CancellationTokenSource();
+        var ct = _loadCts.Token;
+
+        _isLoading = true;
+        _errorMessage = null;
+
+        try
+        {
+            var result = await DashboardService.GetDashboardSummaryAsync(
+                _userId,
+                _filterVm.StartDate,
+                _filterVm.EndDate,
+                ct);
+
+            if (ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (result.IsSuccess)
+            {
+                _summary = result.Value;
+            }
+            else
+            {
+                _errorMessage = result.ErrorMessage ?? "Failed to load dashboard data.";
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Ignore superseded requests
+        }
+        finally
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                _isLoading = false;
+            }
+        }
+    }
+
+    private void ToggleCategory(string key)
+    {
+        if (!_expandedCategories.Add(key))
+        {
+            _expandedCategories.Remove(key);
+        }
+    }
+
+    private void ToggleAllCategories()
+    {
+        if (_summary is null)
+        {
+            return;
+        }
+
+        if (_expandedCategories.Count == _summary.CategoryBreakdown.Count)
+        {
+            _expandedCategories.Clear();
+        }
+        else
+        {
+            _expandedCategories.Clear();
+            foreach (var cat in _summary.CategoryBreakdown)
+            {
+                _expandedCategories.Add(GetCategoryKey(cat.CategoryId));
+            }
+        }
+    }
+
+    private static string GetCategoryKey(Guid? categoryId) =>
+        categoryId?.ToString() ?? "__uncategorized__";
+
+    private static string FormatCurrency(decimal amount) =>
+        $"€{amount.ToString("N2", CultureInfo.InvariantCulture)}";
+
+    private static string FormatSignedCurrency(decimal amount) =>
+        amount >= 0m
+            ? $"+€{amount.ToString("N2", CultureInfo.InvariantCulture)}"
+            : $"-€{Math.Abs(amount).ToString("N2", CultureInfo.InvariantCulture)}";
+
+    public void Dispose()
+    {
+        _loadCts?.Cancel();
+        _loadCts?.Dispose();
+    }
+}
