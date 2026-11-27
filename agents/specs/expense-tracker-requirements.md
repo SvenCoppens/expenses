@@ -1,9 +1,9 @@
 # Product Requirement Specification (PRS)
 ## Feature: Personal Expense Tracker (Blazor Server)
 
-**Document Version:** 1.0.0  
-**Status:** Under Review (HITL Gate)  
-**Date:** 2026-10-11  
+**Document Version:** 1.1.0  
+**Status:** Active Roadmap (Phases 1–3A Complete)  
+**Date:** 2026-11-27  
 **Architecture Track:** Track 3 (Product Requirements Engineering)
 
 ---
@@ -142,44 +142,55 @@ Future iterations will introduce shared account collaboration (couples/group tri
 
 ## 3. Phased Implementation Roadmap
 
+### Current Status Summary
+- ✅ **Phase 1 (Complete)**: Core domain (`Category`, `Transaction`, `TransactionType`), EF Core SQLite migrations, `IDbContextFactory` concurrency safety, `Result<T>`, `CategoryService`, and `TransactionService` (with defensive validation, length checks, and `DATABASE_ERROR` handling).
+- ✅ **Phase 2 (Complete + Polished)**: `Categories.razor` tree UI (reusing `ConfirmDialog`), `Transactions.razor` grid with inline editing, bulk delete, `AddTransactionModal`, `MultiSelectDropdown` for Type & Category filters, and `CancellationTokenSource` race protection.
+- ✅ **Phase 3A (Complete)**: CSV Importer (`CsvTransactionParser`, `CsvImportService`, `CsvImportModal`) supporting both side-by-side Expenses/Income budget sheets and standard single-table CSVs, `+/- 1 day` duplicate staging, and auto-creation of missing categories.
+
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
-│ Phase 1: Core Domain, EF Core Migration & Entity Services               │
-│ - Category & Transaction entities with two-tier hierarchy             │
-│ - IDbContextFactory migration & SQLite configuration                   │
-│ - User-scoped TransactionService & CategoryService with Result<T>      │
+│ ✅ Phase 1: Core Domain, EF Core Migration & Entity Services            │
 └───────────────────────────────────┬────────────────────────────────────┘
                                     │
 ┌───────────────────────────────────▼────────────────────────────────────┐
-│ Phase 2: Transaction Grid & Category Management UI                     │
-│ - Categories tree management page                                      │
-│ - Transactions table with inline editing, multi-filters, bulk delete   │
-│ - Add transaction dialog / drawer                                      │
+│ ✅ Phase 2: Transaction Grid, Multi-Select Filters & Category UI       │
 └───────────────────────────────────┬────────────────────────────────────┘
                                     │
 ┌───────────────────────────────────▼────────────────────────────────────┐
-│ Phase 3: CSV Import/Export, Duplicate Staging & DB Snapshots           │
-│ - Standardized CSV parser & exporter (CsvHelper)                       │
-│ - Duplicate detection algorithm & UI review staging dialog             │
-│ - Backup & Restore UI for SQLite snapshots                             │
+│ ✅ Phase 3A: CSV Import & Duplicate Staging                            │
+│ - Side-by-side Budget Sheet & Standard CSV parser                      │
+│ - +/- 1 day duplicate staging dialog & category auto-creation          │
 └───────────────────────────────────┬────────────────────────────────────┘
                                     │
 ┌───────────────────────────────────▼────────────────────────────────────┐
-│ Phase 4: Analytics & Financial Dashboard                               │
+│ 👉 NEXT (Step 1) — Phase 3B: JSON Body Import                          │
+│ - Ingest transactions from JSON payloads (UI paste/upload & API POST)  │
+│ - Reuse duplicate staging (+/- 1 day) & category auto-creation         │
+└───────────────────────────────────┬────────────────────────────────────┘
+                                    │
+┌───────────────────────────────────▼────────────────────────────────────┐
+│ 👉 NEXT (Step 2) — Phase 4: Analytics & Financial Dashboard            │
+│ - Replace default Home.razor with Dashboard                            │
 │ - Monthly/Yearly totals (Income, Spent, Saved)                         │
 │ - Parent category spending breakdown & averages                        │
 │ - Subcategory percentage drilldowns                                    │
 └───────────────────────────────────┬────────────────────────────────────┘
                                     │
 ┌───────────────────────────────────▼────────────────────────────────────┐
-│ Phase 5 (Future Milestone): Shared Spaces & Collaboration               │
+│ Phase 5: CSV Export & SQLite DB Snapshots (Data & Backups)             │
+│ - Standardized CSV exporter                                            │
+│ - Backup & Restore UI for SQLite app.db snapshots                      │
+└───────────────────────────────────┬────────────────────────────────────┘
+                                    │
+┌───────────────────────────────────▼────────────────────────────────────┐
+│ Phase 6 (Future Milestone): Shared Spaces & Collaboration               │
 │ - Account / Workspace models (joint accounts, group trips)             │
 │ - Multi-user shared visibility and permission checks                   │
 └───────────────────────────────────┬────────────────────────────────────┘
                                     │
 ┌───────────────────────────────────▼────────────────────────────────────┐
-│ Phase 6 (Future Milestone): Advanced Ingestion & Auto-Categorization   │
-│ - Bank API JSON ingestion endpoint                                     │
+│ Phase 7 (Future Milestone): Advanced Ingestion & Auto-Categorization   │
+│ - Screenshot / Receipt OCR ingestion                                   │
 │ - Multi-bank CSV configurable mapping templates                        │
 │ - Machine-learned / rule-based auto-categorization                     │
 └────────────────────────────────────────────────────────────────────────┘
@@ -199,17 +210,21 @@ Future iterations will introduce shared account collaboration (couples/group tri
 - **US-2.3**: *As a user, I can edit any transaction field inline and immediately persist changes.*
 - **US-2.4**: *As a user, I can manually add new transactions and select multiple rows to bulk delete them.*
 
-### Phase 3: CSV Ingestion, Staging & DB Snapshot
-- **US-3.1**: *As a user, I can export all my transactions to a standardized CSV format (`Date, Amount, Description, Category, Subcategory, TransactionType`).*
-- **US-3.2**: *As a user, I can import a standardized CSV and review suspected duplicates in a staging dialog before finalizing the import.*
-- **US-3.3**: *As a user, I can download a complete SQLite database snapshot and upload it to another computer to restore my exact state.*
+### Phase 3A: CSV Import & Staging (Completed)
+- **US-3.1**: *As a user, I can import either a side-by-side Expenses/Income budget sheet CSV or a standardized CSV, auto-create missing categories, and review suspected duplicates in a staging dialog before finalizing the import.*
 
-### Phase 4: Financial Analytics & Insights
+### Phase 3B: JSON Body Import (Next — Step 1)
+- **US-3.2**: *As a user or external integration, I can submit/paste a JSON body of transactions, preview suspected duplicates, auto-create missing categories, and import them.*
+
+### Phase 4: Financial Analytics & Insights (Next — Step 2)
 - **US-4.1**: *As a user, I can see my total income, expenses, and net savings for any selected month, year, or custom period.*
 - **US-4.2**: *As a user, I can view my spending aggregated by parent category and drill down to see subcategory amounts and percentage shares.*
 - **US-4.3**: *As a user, I can see monthly spending averages when inspecting a multi-month or annual timeframe.*
 
-### Phase 5 & 6 (Future Backlog)
-- **US-5.1**: *As a user, I can create a shared budget space with another user (e.g. spouse, trip group) while keeping personal expenses private.*
-- **US-6.1**: *As an external service, I can POST bank JSON payloads to ingest transactions.*
-- **US-6.2**: *As a user, I can import diverse bank statement CSV files using custom column mapping templates.*
+### Phase 5: CSV Export & DB Snapshot
+- **US-5.1**: *As a user, I can export all my transactions to a standardized CSV format (`Date, Amount, Description, Category, Subcategory, TransactionType`).*
+- **US-5.2**: *As a user, I can download a complete SQLite database snapshot and upload it to another computer to restore my exact state.*
+
+### Phase 6 & 7 (Future Backlog)
+- **US-6.1**: *As a user, I can create a shared budget space with another user (e.g. spouse, trip group) while keeping personal expenses private.*
+- **US-7.1**: *As a user, I can upload receipt screenshots for OCR extraction and import diverse bank statement CSV files using custom column mapping templates.*

@@ -4,8 +4,10 @@ using Microsoft.EntityFrameworkCore;
 using Expenses.Components;
 using Expenses.Components.Account;
 using Expenses.Data;
+using Expenses.Endpoints;
 using Expenses.Services.Categories;
 using Expenses.Services.Csv;
+using Expenses.Services.Json;
 using Expenses.Services.Transactions;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -56,6 +58,8 @@ builder.Services.AddScoped<ICategoryService, CategoryService>();
 builder.Services.AddScoped<ITransactionService, TransactionService>();
 builder.Services.AddSingleton<ICsvTransactionParser, CsvTransactionParser>();
 builder.Services.AddScoped<ICsvImportService, CsvImportService>();
+builder.Services.AddSingleton<IJsonTransactionParser, JsonTransactionParser>();
+builder.Services.AddScoped<IJsonImportService, JsonImportService>();
 
 var app = builder.Build();
 
@@ -82,5 +86,6 @@ app.MapRazorComponents<App>()
 
 // Add additional endpoints required by the Identity /Account Razor components.
 app.MapAdditionalIdentityEndpoints();
+app.MapTransactionImportEndpoints();
 
 app.Run();

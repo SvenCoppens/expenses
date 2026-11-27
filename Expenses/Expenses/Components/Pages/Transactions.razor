@@ -127,6 +127,9 @@
         <button type="button" class="btn btn-outline-primary" @onclick="OpenCsvImportModal">
             <span class="bi bi-upload"></span> Import CSV
         </button>
+        <button type="button" class="btn btn-outline-primary" @onclick="OpenJsonImportModal">
+            <span class="bi bi-braces"></span> Import JSON
+        </button>
         @if (_selectedIds.Count > 0)
         {
             <button type="button" class="btn btn-danger" @onclick="ConfirmBulkDelete">
@@ -268,6 +271,7 @@ else
 
 <AddTransactionModal @ref="_addModal" Categories="_categories" OnTransactionCreated="HandleTransactionCreatedAsync" />
 <CsvImportModal @ref="_csvImportModal" UserId="@_userId" OnImportCompleted="HandleCsvImportCompletedAsync" />
+<JsonImportModal @ref="_jsonImportModal" UserId="@_userId" OnImportCompleted="HandleJsonImportCompletedAsync" />
 <ConfirmDialog @ref="_confirmSingleDialog" OnConfirmed="HandleSingleDeleteConfirmedAsync" OnCancel="HandleSingleDeleteCanceled" />
 <ConfirmDialog @ref="_confirmBulkDialog" OnConfirmed="HandleBulkDeleteConfirmedAsync" />
 
@@ -289,6 +293,7 @@ else
 
     private AddTransactionModal? _addModal;
     private CsvImportModal? _csvImportModal;
+    private JsonImportModal? _jsonImportModal;
     private ConfirmDialog? _confirmSingleDialog;
     private ConfirmDialog? _confirmBulkDialog;
     private Guid? _singleTransactionToDeleteId;
@@ -662,6 +667,22 @@ else
     }
 
     private async Task HandleCsvImportCompletedAsync(CsvImportResult result)
+    {
+        await LoadCategoriesAsync();
+        await LoadTransactionsAsync();
+        _successMessage = $"Imported {result.ImportedCount} transaction(s)" +
+                          (result.CreatedCategoriesCount > 0
+                              ? $" and created {result.CreatedCategoriesCount} new categor{(result.CreatedCategoriesCount == 1 ? "y" : "ies")}."
+                              : ".");
+    }
+
+    private void OpenJsonImportModal()
+    {
+        _successMessage = null;
+        _jsonImportModal?.Show();
+    }
+
+    private async Task HandleJsonImportCompletedAsync(JsonImportResult result)
     {
         await LoadCategoriesAsync();
         await LoadTransactionsAsync();

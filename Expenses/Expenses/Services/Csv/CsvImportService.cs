@@ -78,8 +78,10 @@ public class CsvImportService(
             var candidateTransactions = await context.Transactions
                 .AsNoTracking()
                 .Where(t => t.UserId == userId && t.Date >= minDate && t.Date <= maxDate)
-                .Select(t => new { t.Date, t.Amount, t.Description })
+                .Select(t => new DuplicateCandidate(t.Date, t.Amount, t.Description))
                 .ToListAsync(cancellationToken);
+
+            var duplicateDetector = new ImportDuplicateDetector(candidateTransactions);
 
             var stagedRows = new List<CsvStagedRow>(parsed.Transactions.Count);
             var categoriesToCreate = new List<string>();
@@ -94,10 +96,7 @@ public class CsvImportService(
                     categoriesToCreate.Add(tx.CategoryName);
                 }
 
-                var match = candidateTransactions.FirstOrDefault(existing =>
-                    existing.Amount == tx.Amount &&
-                    Math.Abs(existing.Date.DayNumber - tx.Date.DayNumber) <= 1 &&
-                    string.Equals(existing.Description.Trim(), tx.Description.Trim(), StringComparison.OrdinalIgnoreCase));
+                var match = duplicateDetector.FindMatch(tx.Date, tx.Amount, tx.Description);
 
                 var isDuplicate = match is not null;
                 var reason = match is not null

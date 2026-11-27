@@ -12,6 +12,7 @@ using Expenses.Models.Entities;
 using Expenses.Models.Enums;
 using Expenses.Services.Categories;
 using Expenses.Services.Csv;
+using Expenses.Services.Json;
 using Expenses.Services.Transactions;
 using Expenses.Tests.Fixtures;
 using FluentAssertions;
@@ -47,9 +48,15 @@ public sealed class ExpenseTrackerUiIntegrationTests : TestContext, IClassFixtur
             new CsvTransactionParser(),
             NullLogger<CsvImportService>.Instance);
 
+        var realJsonImportService = new JsonImportService(
+            _fixture.Factory,
+            new JsonTransactionParser(),
+            NullLogger<JsonImportService>.Instance);
+
         Services.AddSingleton<ICategoryService>(_realCategoryService);
         Services.AddSingleton<ITransactionService>(_realTransactionService);
         Services.AddSingleton<ICsvImportService>(realCsvImportService);
+        Services.AddSingleton<IJsonImportService>(realJsonImportService);
 
         _authContext = this.AddTestAuthorization();
         _authContext.SetAuthorized("testuser@example.com");
