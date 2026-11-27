@@ -1,8 +1,8 @@
 # Product Requirement Specification (PRS)
 ## Feature: Personal Expense Tracker (Blazor Server)
 
-**Document Version:** 1.1.0  
-**Status:** Active Roadmap (Phases 1–3A Complete)  
+**Document Version:** 1.2.0  
+**Status:** Active Roadmap (Phases 1–4 Complete)  
 **Date:** 2026-11-27  
 **Architecture Track:** Track 3 (Product Requirements Engineering)
 
@@ -143,56 +143,41 @@ Future iterations will introduce shared account collaboration (couples/group tri
 ## 3. Phased Implementation Roadmap
 
 ### Current Status Summary
-- ✅ **Phase 1 (Complete)**: Core domain (`Category`, `Transaction`, `TransactionType`), EF Core SQLite migrations, `IDbContextFactory` concurrency safety, `Result<T>`, `CategoryService`, and `TransactionService` (with defensive validation, length checks, and `DATABASE_ERROR` handling).
-- ✅ **Phase 2 (Complete + Polished)**: `Categories.razor` tree UI (reusing `ConfirmDialog`), `Transactions.razor` grid with inline editing, bulk delete, `AddTransactionModal`, `MultiSelectDropdown` for Type & Category filters, and `CancellationTokenSource` race protection.
-- ✅ **Phase 3A (Complete)**: CSV Importer (`CsvTransactionParser`, `CsvImportService`, `CsvImportModal`) supporting both side-by-side Expenses/Income budget sheets and standard single-table CSVs, `+/- 1 day` duplicate staging, and auto-creation of missing categories.
+- ✅ **Phase 1 (Complete)**: Core domain (`Category`, `Transaction`, `TransactionType`), EF Core SQLite migrations, `IDbContextFactory` concurrency safety, `Result<T>`, `CategoryService`, and `TransactionService`.
+- ✅ **Phase 2 (Complete + Polished)**: `Categories.razor` tree UI, `Transactions.razor` grid with inline editing, bulk delete, `AddTransactionModal`, `MultiSelectDropdown` filters, and `CancellationTokenSource` race protection.
+- ✅ **Phase 3A (Complete)**: CSV Importer (`CsvTransactionParser`, `CsvImportService`, `CsvImportModal`) with `+/- 1 day` duplicate staging and category auto-creation.
+- ✅ **Phase 3B (Complete)**: JSON Body Import (`JsonTransactionParser`, `JsonImportService`, `JsonImportModal`, `TransactionImportEndpoints`) with duplicate staging and category auto-creation.
+- ✅ **Phase 4 (Complete)**: Analytics & Financial Dashboard (`DashboardService`, `Home.razor`) with KPIs, savings rate, period-over-period comparisons, burn rate/projections, parent/subcategory drill-downs, monthly cashflow, top merchants, largest expenses, uncategorized alerts, and click-to-filter navigation.
 
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
-│ ✅ Phase 1: Core Domain, EF Core Migration & Entity Services            │
+│ ✅ Phase 1–4: Core Domain, UI, CSV/JSON Import & Financial Dashboard   │
 └───────────────────────────────────┬────────────────────────────────────┘
                                     │
 ┌───────────────────────────────────▼────────────────────────────────────┐
-│ ✅ Phase 2: Transaction Grid, Multi-Select Filters & Category UI       │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │
-┌───────────────────────────────────▼────────────────────────────────────┐
-│ ✅ Phase 3A: CSV Import & Duplicate Staging                            │
-│ - Side-by-side Budget Sheet & Standard CSV parser                      │
-│ - +/- 1 day duplicate staging dialog & category auto-creation          │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │
-┌───────────────────────────────────▼────────────────────────────────────┐
-│ 👉 NEXT (Step 1) — Phase 3B: JSON Body Import                          │
-│ - Ingest transactions from JSON payloads (UI paste/upload & API POST)  │
-│ - Reuse duplicate staging (+/- 1 day) & category auto-creation         │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │
-┌───────────────────────────────────▼────────────────────────────────────┐
-│ 👉 NEXT (Step 2) — Phase 4: Analytics & Financial Dashboard            │
-│ - Replace default Home.razor with Dashboard                            │
-│ - Monthly/Yearly totals (Income, Spent, Saved)                         │
-│ - Parent category spending breakdown & averages                        │
-│ - Subcategory percentage drilldowns                                    │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │
-┌───────────────────────────────────▼────────────────────────────────────┐
-│ Phase 5: CSV Export & SQLite DB Snapshots (Data & Backups)             │
+│ 👉 NEXT — Phase 5: CSV Export & SQLite DB Snapshots (Data & Backups)   │
 │ - Standardized CSV exporter                                            │
 │ - Backup & Restore UI for SQLite app.db snapshots                      │
 └───────────────────────────────────┬────────────────────────────────────┘
                                     │
 ┌───────────────────────────────────▼────────────────────────────────────┐
-│ Phase 6 (Future Milestone): Shared Spaces & Collaboration               │
+│ Phase 6 (Future Milestone): Category Budgeting & Alerts                │
+│ - Monthly budget targets per parent category                           │
+│ - Budget vs. actual progress bars & 80%/100% threshold alerts          │
+│ - Historical rolling-average baseline comparisons                      │
+└───────────────────────────────────┬────────────────────────────────────┘
+                                    │
+┌───────────────────────────────────▼────────────────────────────────────┐
+│ Phase 7 (Future Milestone): Shared Spaces & Collaboration               │
 │ - Account / Workspace models (joint accounts, group trips)             │
 │ - Multi-user shared visibility and permission checks                   │
 └───────────────────────────────────┬────────────────────────────────────┘
                                     │
 ┌───────────────────────────────────▼────────────────────────────────────┐
-│ Phase 7 (Future Milestone): Advanced Ingestion & Auto-Categorization   │
+│ Phase 8 (Future Milestone): Advanced Ingestion & Auto-Categorization   │
 │ - Screenshot / Receipt OCR ingestion                                   │
 │ - Multi-bank CSV configurable mapping templates                        │
-│ - Machine-learned / rule-based auto-categorization                     │
+│ - Rule-based / auto-categorization engine                              │
 └────────────────────────────────────────────────────────────────────────┘
 ```
 

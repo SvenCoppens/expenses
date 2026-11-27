@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Bunit;
 using Bunit.TestDoubles;
+using Expenses.Services.Backup;
 using Expenses.Services.Categories;
 using Expenses.Services.Csv;
 using Expenses.Services.Dashboard;
@@ -17,8 +18,10 @@ public abstract class BunitTestContext : TestContext
     protected ICategoryService MockCategoryService { get; }
     protected ITransactionService MockTransactionService { get; }
     protected ICsvImportService MockCsvImportService { get; }
+    protected ICsvExportService MockCsvExportService { get; }
     protected IJsonImportService MockJsonImportService { get; }
     protected IDashboardService MockDashboardService { get; }
+    protected IDatabaseBackupService MockDatabaseBackupService { get; }
 
     public const string DefaultUserId = "test-user-guid-123";
 
@@ -31,14 +34,18 @@ public abstract class BunitTestContext : TestContext
         MockCategoryService = Substitute.For<ICategoryService>();
         MockTransactionService = Substitute.For<ITransactionService>();
         MockCsvImportService = Substitute.For<ICsvImportService>();
+        MockCsvExportService = Substitute.For<ICsvExportService>();
         MockJsonImportService = Substitute.For<IJsonImportService>();
         MockDashboardService = Substitute.For<IDashboardService>();
+        MockDatabaseBackupService = Substitute.For<IDatabaseBackupService>();
 
         Services.AddSingleton(MockCategoryService);
         Services.AddSingleton(MockTransactionService);
         Services.AddSingleton(MockCsvImportService);
+        Services.AddSingleton(MockCsvExportService);
         Services.AddSingleton(MockJsonImportService);
         Services.AddSingleton(MockDashboardService);
+        Services.AddSingleton(MockDatabaseBackupService);
 
         // Suppress JSInterop calls by default
         JSInterop.Mode = JSRuntimeMode.Loose;

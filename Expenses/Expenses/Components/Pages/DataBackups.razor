@@ -1,0 +1,276 @@
+@page "/data-backups"
+@attribute [Authorize]
+@rendermode InteractiveServer
+
+@using System.Globalization
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.AspNetCore.Components.Forms
+@using Expenses.Components.Shared
+@using Expenses.Services.Backup
+
+@inject IDatabaseBackupService BackupService
+@inject IAuthorizationService AuthorizationService
+@inject NavigationManager NavigationManager
+
+<PageTitle>Data &amp; Backups - Expenses</PageTitle>
+
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <div>
+        <h2 class="mb-0">Data &amp; Backups</h2>
+        <small class="text-muted">Export transactions to CSV or create and restore portable SQLite snapshots</small>
+    </div>
+</div>
+
+@if (!string.IsNullOrEmpty(_errorMessage))
+{
+    <div class="alert alert-danger alert-dismissible fade show" role="alert">
+        <span>@_errorMessage</span>
+        <button type="button" class="btn-close" aria-label="Close" @onclick="() => _errorMessage = null"></button>
+    </div>
+}
+
+@if (!string.IsNullOrEmpty(_successMessage))
+{
+    <div class="alert alert-success alert-dismissible fade show d-flex flex-wrap justify-content-between align-items-center gap-2" role="alert">
+        <span>@_successMessage</span>
+        <div class="d-flex align-items-center gap-2">
+            @if (_restoreCompleted)
+            {
+                <button type="button" class="btn btn-sm btn-success" @onclick="ReloadApp">Reload Application</button>
+            }
+            <button type="button" class="btn-close" aria-label="Close" @onclick="() => _successMessage = null"></button>
+        </div>
+    </div>
+}
+
+<div class="row g-4">
+    <!-- CSV Export Card -->
+    <div class="col-12 col-lg-6">
+        <div class="card shadow-sm h-100">
+            <div class="card-header bg-white py-3">
+                <h5 class="mb-0">Standardized CSV Export</h5>
+                <small class="text-muted">Download your transactions in universal CSV format</small>
+            </div>
+            <div class="card-body d-flex flex-column justify-content-between">
+                <div>
+                    <p class="small text-muted">
+                        Exports columns: <code>Date, Amount, Description, Category, Subcategory, TransactionType</code>.
+                        You can optionally filter by date range, or leave blank to export all transactions.
+                    </p>
+                    <div class="row g-2 mb-3">
+                        <div class="col-sm-6">
+                            <label class="form-label small" for="export-start-date">From (optional)</label>
+                            <input type="date" id="export-start-date" class="form-control form-control-sm" @bind="_exportStartDate" />
+                        </div>
+                        <div class="col-sm-6">
+                            <label class="form-label small" for="export-end-date">To (optional)</label>
+                            <input type="date" id="export-end-date" class="form-control form-control-sm" @bind="_exportEndDate" />
+                        </div>
+                    </div>
+                    @if (_exportStartDate.HasValue && _exportEndDate.HasValue && _exportStartDate.Value > _exportEndDate.Value)
+                    {
+                        <div class="text-danger small mb-2">Start date must be on or before end date.</div>
+                    }
+                </div>
+
+                <div class="d-flex flex-wrap gap-2 mt-2">
+                    <a href="@BuildCsvExportUrl()"
+                       download
+                       class="btn btn-primary @(_exportStartDate.HasValue && _exportEndDate.HasValue && _exportStartDate.Value > _exportEndDate.Value ? "disabled" : "")"
+                       data-testid="csv-export-link">
+                        Download CSV Export
+                    </a>
+                    <a href="transactions" class="btn btn-outline-secondary">Import CSV / JSON</a>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Database Snapshot Backup & Restore Card (Admin Only) -->
+    <AuthorizeView Policy="AdminOnly">
+        <Authorized>
+            <div class="col-12 col-lg-6" data-testid="admin-snapshot-card">
+                <div class="card shadow-sm h-100">
+                    <div class="card-header bg-white py-3">
+                        <div class="d-flex justify-content-between align-items-center">
+                            <div>
+                                <h5 class="mb-0">SQLite Database Snapshot</h5>
+                                <small class="text-muted">Full portable backup and restore of <code>app.db</code></small>
+                            </div>
+                            <span class="badge bg-secondary">Admin Only</span>
+                        </div>
+                    </div>
+                    <div class="card-body d-flex flex-column gap-4">
+                        <div>
+                            <h6>Create Backup</h6>
+                            <p class="small text-muted mb-2">
+                                Downloads a consistent online snapshot of the entire SQLite database (including all accounts, categories, and transactions).
+                            </p>
+                            <a href="/api/data/backup/snapshot"
+                               download
+                               class="btn btn-outline-primary"
+                               data-testid="snapshot-download-link">
+                                Download Database Snapshot (.db)
+                            </a>
+                        </div>
+
+                        <hr class="my-0" />
+
+                        <div>
+                            <h6>Restore Backup</h6>
+                            <p class="small text-muted mb-2">
+                                Upload a previously downloaded <code>.db</code> snapshot file. Restoring will replace the current database state.
+                            </p>
+                            <div class="mb-2">
+                                <InputFile id="snapshot-file-input"
+                                           class="form-control form-control-sm"
+                                           accept=".db,.sqlite,.sqlite3"
+                                           OnChange="OnSnapshotFileSelected"
+                                           disabled="@_isRestoring" />
+                            </div>
+                            @if (_selectedFile is not null)
+                            {
+                                <div class="small text-muted mb-2" data-testid="selected-snapshot-info">
+                                    Selected: <strong>@_selectedFile.Name</strong> (@FormatBytes(_selectedFile.Size))
+                                </div>
+                            }
+                            <button type="button"
+                                    class="btn btn-danger btn-sm"
+                                    disabled="@(_selectedFile is null || _isRestoring)"
+                                    data-testid="restore-snapshot-btn"
+                                    @onclick="PromptRestoreConfirmation">
+                                @(_isRestoring ? "Restoring..." : "Restore Snapshot")
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </Authorized>
+    </AuthorizeView>
+</div>
+
+<ConfirmDialog @ref="_confirmRestoreDialog" OnConfirmed="HandleRestoreConfirmedAsync" />
+
+@code {
+    [CascadingParameter]
+    private Task<AuthenticationState>? AuthenticationStateTask { get; set; }
+
+    private DateOnly? _exportStartDate;
+    private DateOnly? _exportEndDate;
+    private IBrowserFile? _selectedFile;
+    private bool _isRestoring;
+    private bool _restoreCompleted;
+    private string? _errorMessage;
+    private string? _successMessage;
+    private ConfirmDialog? _confirmRestoreDialog;
+
+    private string BuildCsvExportUrl()
+    {
+        List<string> queryParts = [];
+
+        if (_exportStartDate.HasValue)
+        {
+            queryParts.Add($"startDate={_exportStartDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}");
+        }
+
+        if (_exportEndDate.HasValue)
+        {
+            queryParts.Add($"endDate={_exportEndDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}");
+        }
+
+        return queryParts.Count > 0
+            ? $"/api/data/export/csv?{string.Join("&", queryParts)}"
+            : "/api/data/export/csv";
+    }
+
+    private void OnSnapshotFileSelected(InputFileChangeEventArgs e)
+    {
+        _errorMessage = null;
+        _successMessage = null;
+        _restoreCompleted = false;
+        _selectedFile = e.File;
+    }
+
+    private void PromptRestoreConfirmation()
+    {
+        if (_selectedFile is null || _confirmRestoreDialog is null)
+        {
+            return;
+        }
+
+        _confirmRestoreDialog.Show(
+            "Restore Database Snapshot",
+            $"Are you sure you want to restore '{_selectedFile.Name}'? This will replace your current database with the uploaded snapshot.");
+    }
+
+    private async Task HandleRestoreConfirmedAsync()
+    {
+        if (_selectedFile is null)
+        {
+            return;
+        }
+
+        _isRestoring = true;
+        _errorMessage = null;
+        _successMessage = null;
+        _restoreCompleted = false;
+
+        try
+        {
+            if (AuthenticationStateTask is null)
+            {
+                _errorMessage = "You are not authorized to restore database snapshots.";
+                return;
+            }
+
+            var authState = await AuthenticationStateTask;
+            var authResult = await AuthorizationService.AuthorizeAsync(authState.User, "AdminOnly");
+            if (!authResult.Succeeded)
+            {
+                _errorMessage = "Administrator privileges are required to restore database snapshots.";
+                return;
+            }
+
+            if (_selectedFile.Size > DatabaseBackupService.MaxSnapshotBytes)
+            {
+                _errorMessage = "Snapshot file exceeds the 50 MB limit.";
+                return;
+            }
+
+            await using var stream = _selectedFile.OpenReadStream(DatabaseBackupService.MaxSnapshotBytes);
+            var result = await BackupService.RestoreSnapshotAsync(stream);
+
+            if (result.IsSuccess)
+            {
+                _successMessage = "Database snapshot restored successfully. Reload the application to use the restored data.";
+                _restoreCompleted = true;
+                _selectedFile = null;
+            }
+            else
+            {
+                _errorMessage = result.ErrorMessage ?? "Failed to restore database snapshot.";
+            }
+        }
+        catch (Exception)
+        {
+            _errorMessage = "An error occurred while reading the uploaded snapshot file.";
+        }
+        finally
+        {
+            _isRestoring = false;
+        }
+    }
+
+    private void ReloadApp()
+    {
+        NavigationManager.NavigateTo("/", forceLoad: true);
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024 * 1024) return $"{(bytes / 1024.0):0.0} KB";
+        return $"{(bytes / (1024.0 * 1024.0)):0.00} MB";
+    }
+}

@@ -5,6 +5,7 @@ using Expenses.Components;
 using Expenses.Components.Account;
 using Expenses.Data;
 using Expenses.Endpoints;
+using Expenses.Services.Backup;
 using Expenses.Services.Categories;
 using Expenses.Services.Csv;
 using Expenses.Services.Dashboard;
@@ -27,6 +28,33 @@ builder.Services.AddAuthentication(options =>
         options.DefaultSignInScheme = IdentityConstants.ExternalScheme;
     })
     .AddIdentityCookies();
+
+builder.Services.AddAuthorization(options =>
+{
+    var allowedEmails = builder.Configuration
+        .GetSection("Admin:AllowedEmails")
+        .Get<string[]>() ?? [];
+
+    options.AddPolicy("AdminOnly", policy =>
+        policy.RequireAssertion(context =>
+        {
+            if (context.User.Identity?.IsAuthenticated != true)
+            {
+                return false;
+            }
+
+            if (context.User.IsInRole("Admin"))
+            {
+                return true;
+            }
+
+            var email = context.User.FindFirst(System.Security.Claims.ClaimTypes.Email)?.Value
+                ?? context.User.Identity?.Name;
+
+            return !string.IsNullOrWhiteSpace(email) &&
+                   allowedEmails.Contains(email, StringComparer.OrdinalIgnoreCase);
+        }));
+});
 
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection") ??
                        throw new InvalidOperationException("Connection string 'DefaultConnection' not found.");
@@ -60,6 +88,8 @@ builder.Services.AddScoped<ITransactionService, TransactionService>();
 builder.Services.AddScoped<IDashboardService, DashboardService>();
 builder.Services.AddSingleton<ICsvTransactionParser, CsvTransactionParser>();
 builder.Services.AddScoped<ICsvImportService, CsvImportService>();
+builder.Services.AddScoped<ICsvExportService, CsvExportService>();
+builder.Services.AddScoped<IDatabaseBackupService, DatabaseBackupService>();
 builder.Services.AddSingleton<IJsonTransactionParser, JsonTransactionParser>();
 builder.Services.AddScoped<IJsonImportService, JsonImportService>();
 
@@ -89,5 +119,6 @@ app.MapRazorComponents<App>()
 // Add additional endpoints required by the Identity /Account Razor components.
 app.MapAdditionalIdentityEndpoints();
 app.MapTransactionImportEndpoints();
+app.MapDataBackupEndpoints();
 
 app.Run();
