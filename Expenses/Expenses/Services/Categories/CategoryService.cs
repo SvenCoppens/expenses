@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Expenses.Common;
 using Expenses.Data;
 using Expenses.Models.DTOs;
@@ -7,10 +8,12 @@ using Microsoft.Extensions.Logging;
 
 namespace Expenses.Services.Categories;
 
-public class CategoryService(
+public partial class CategoryService(
     IDbContextFactory<ApplicationDbContext> dbContextFactory,
     ILogger<CategoryService> logger) : ICategoryService
 {
+    [GeneratedRegex("^#(?:[0-9a-fA-F]{3}){1,2}$")]
+    private static partial Regex HexColorRegex();
     public async Task<Result<IReadOnlyList<CategoryDto>>> GetCategoriesAsync(
         string userId,
         CancellationToken cancellationToken = default)
@@ -95,6 +98,24 @@ public class CategoryService(
             return Result<CategoryDto>.Failure("Category name cannot be empty.", "INVALID_NAME");
         }
 
+        var trimmedName = request.Name.Trim();
+        if (trimmedName.Length > 100)
+        {
+            return Result<CategoryDto>.Failure("Category name cannot exceed 100 characters.", "MAX_LENGTH_EXCEEDED");
+        }
+
+        var trimmedColor = string.IsNullOrWhiteSpace(request.ColorCode) ? null : request.ColorCode.Trim();
+        if (trimmedColor is not null && !HexColorRegex().IsMatch(trimmedColor))
+        {
+            return Result<CategoryDto>.Failure("Color must be a valid hex code (e.g. #FF5733).", "INVALID_COLOR_CODE");
+        }
+
+        var trimmedIcon = string.IsNullOrWhiteSpace(request.Icon) ? null : request.Icon.Trim();
+        if (trimmedIcon is { Length: > 50 })
+        {
+            return Result<CategoryDto>.Failure("Icon cannot exceed 50 characters.", "MAX_LENGTH_EXCEEDED");
+        }
+
         try
         {
             await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
@@ -120,10 +141,10 @@ public class CategoryService(
             {
                 Id = Guid.NewGuid(),
                 UserId = userId,
-                Name = request.Name.Trim(),
+                Name = trimmedName,
                 ParentCategoryId = request.ParentCategoryId,
-                ColorCode = request.ColorCode,
-                Icon = request.Icon,
+                ColorCode = trimmedColor,
+                Icon = trimmedIcon,
                 DisplayOrder = request.DisplayOrder
             };
 
@@ -160,6 +181,24 @@ public class CategoryService(
         if (string.IsNullOrWhiteSpace(request.Name))
         {
             return Result<CategoryDto>.Failure("Category name cannot be empty.", "INVALID_NAME");
+        }
+
+        var trimmedName = request.Name.Trim();
+        if (trimmedName.Length > 100)
+        {
+            return Result<CategoryDto>.Failure("Category name cannot exceed 100 characters.", "MAX_LENGTH_EXCEEDED");
+        }
+
+        var trimmedColor = string.IsNullOrWhiteSpace(request.ColorCode) ? null : request.ColorCode.Trim();
+        if (trimmedColor is not null && !HexColorRegex().IsMatch(trimmedColor))
+        {
+            return Result<CategoryDto>.Failure("Color must be a valid hex code (e.g. #FF5733).", "INVALID_COLOR_CODE");
+        }
+
+        var trimmedIcon = string.IsNullOrWhiteSpace(request.Icon) ? null : request.Icon.Trim();
+        if (trimmedIcon is { Length: > 50 })
+        {
+            return Result<CategoryDto>.Failure("Icon cannot exceed 50 characters.", "MAX_LENGTH_EXCEEDED");
         }
 
         if (request.ParentCategoryId.HasValue && request.ParentCategoryId.Value == id)
@@ -202,10 +241,10 @@ public class CategoryService(
                 }
             }
 
-            category.Name = request.Name.Trim();
+            category.Name = trimmedName;
             category.ParentCategoryId = request.ParentCategoryId;
-            category.ColorCode = request.ColorCode;
-            category.Icon = request.Icon;
+            category.ColorCode = trimmedColor;
+            category.Icon = trimmedIcon;
             category.DisplayOrder = request.DisplayOrder;
 
             await context.SaveChangesAsync(cancellationToken);

@@ -138,6 +138,11 @@ public class TransactionService(
             return Result<TransactionDto>.Failure("Request cannot be null.", "INVALID_REQUEST");
         }
 
+        if (request.Amount <= 0m || request.Amount > 1_000_000_000m)
+        {
+            return Result<TransactionDto>.Failure("Amount must be greater than zero and at most 1,000,000,000.", "INVALID_AMOUNT");
+        }
+
         if (string.IsNullOrWhiteSpace(request.Description))
         {
             return Result<TransactionDto>.Failure("Description is required.", "INVALID_DESCRIPTION");
@@ -254,6 +259,11 @@ public class TransactionService(
         if (request is null)
         {
             return Result<TransactionDto>.Failure("Request cannot be null.", "INVALID_REQUEST");
+        }
+
+        if (request.Amount <= 0m || request.Amount > 1_000_000_000m)
+        {
+            return Result<TransactionDto>.Failure("Amount must be greater than zero and at most 1,000,000,000.", "INVALID_AMOUNT");
         }
 
         if (string.IsNullOrWhiteSpace(request.Description))

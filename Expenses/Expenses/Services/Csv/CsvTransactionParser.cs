@@ -8,6 +8,8 @@ namespace Expenses.Services.Csv;
 
 public class CsvTransactionParser : ICsvTransactionParser
 {
+    public const int MaxFileSizeBytes = 5 * 1024 * 1024; // 5 MB
+
     private static readonly string[] DateFormats =
     [
         "d/M/yyyy",
@@ -28,10 +30,10 @@ public class CsvTransactionParser : ICsvTransactionParser
             return Result<CsvParseResult>.Failure("CSV stream cannot be null.", "INVALID_STREAM");
         }
 
-        string content;
-        using (var reader = new StreamReader(csvStream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, leaveOpen: true))
+        var (content, tooLarge) = await ReadStreamWithLimitAsync(csvStream, MaxFileSizeBytes, cancellationToken);
+        if (tooLarge)
         {
-            content = await reader.ReadToEndAsync(cancellationToken);
+            return Result<CsvParseResult>.Failure("CSV file size exceeds the 5 MB limit.", "FILE_TOO_LARGE");
         }
 
         if (string.IsNullOrWhiteSpace(content))
@@ -60,6 +62,37 @@ public class CsvTransactionParser : ICsvTransactionParser
         return Result<CsvParseResult>.Failure(
             "Could not recognize CSV headers. Expected either a side-by-side Expenses/Income sheet or standard columns (Date, Amount, Description, Category, Subcategory, TransactionType).",
             "UNRECOGNIZED_FORMAT");
+    }
+
+    private static async Task<(string Content, bool TooLarge)> ReadStreamWithLimitAsync(
+        Stream stream,
+        int maxBytes,
+        CancellationToken cancellationToken)
+    {
+        using var memoryStream = new MemoryStream();
+        var buffer = new byte[8192];
+        var totalRead = 0;
+
+        while (true)
+        {
+            var read = await stream.ReadAsync(buffer, cancellationToken);
+            if (read == 0)
+            {
+                break;
+            }
+
+            totalRead += read;
+            if (totalRead > maxBytes)
+            {
+                return (string.Empty, true);
+            }
+
+            memoryStream.Write(buffer, 0, read);
+        }
+
+        memoryStream.Position = 0;
+        using var reader = new StreamReader(memoryStream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
+        return (await reader.ReadToEndAsync(cancellationToken), false);
     }
 
     private static string DetectDelimiter(string content)
