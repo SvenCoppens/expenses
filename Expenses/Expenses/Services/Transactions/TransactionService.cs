@@ -16,56 +16,73 @@ public class TransactionService(
         TransactionFilter? filter = null,
         CancellationToken cancellationToken = default)
     {
-        await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
-
-        var query = context.Transactions
-            .AsNoTracking()
-            .Include(t => t.Category)
-            .Include(t => t.Subcategory)
-            .Where(t => t.UserId == userId);
-
-        if (filter is not null)
+        if (string.IsNullOrWhiteSpace(userId))
         {
-            if (filter.StartDate.HasValue)
-            {
-                query = query.Where(t => t.Date >= filter.StartDate.Value);
-            }
-
-            if (filter.EndDate.HasValue)
-            {
-                query = query.Where(t => t.Date <= filter.EndDate.Value);
-            }
-
-            if (filter.Types is { Count: > 0 })
-            {
-                query = query.Where(t => filter.Types.Contains(t.Type));
-            }
-            else if (filter.Type.HasValue)
-            {
-                query = query.Where(t => t.Type == filter.Type.Value);
-            }
-
-            if (filter.CategoryIds is { Count: > 0 })
-            {
-                query = query.Where(t =>
-                    (t.CategoryId.HasValue && filter.CategoryIds.Contains(t.CategoryId.Value)) ||
-                    (t.SubcategoryId.HasValue && filter.CategoryIds.Contains(t.SubcategoryId.Value)));
-            }
-
-            if (!string.IsNullOrWhiteSpace(filter.SearchTerm))
-            {
-                var term = filter.SearchTerm.Trim().ToLower();
-                query = query.Where(t => t.Description.ToLower().Contains(term));
-            }
+            return Result<IReadOnlyList<TransactionDto>>.Failure("User ID cannot be empty.", "INVALID_USER_ID");
         }
 
-        var results = await query
-            .OrderByDescending(t => t.Date)
-            .ThenByDescending(t => t.CreatedAtUtc)
-            .ToListAsync(cancellationToken);
+        try
+        {
+            await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
 
-        var dtos = results.Select(MapToDto).ToList();
-        return Result<IReadOnlyList<TransactionDto>>.Success(dtos);
+            var query = context.Transactions
+                .AsNoTracking()
+                .Include(t => t.Category)
+                .Include(t => t.Subcategory)
+                .Where(t => t.UserId == userId);
+
+            if (filter is not null)
+            {
+                if (filter.StartDate.HasValue)
+                {
+                    query = query.Where(t => t.Date >= filter.StartDate.Value);
+                }
+
+                if (filter.EndDate.HasValue)
+                {
+                    query = query.Where(t => t.Date <= filter.EndDate.Value);
+                }
+
+                if (filter.Types is { Count: > 0 })
+                {
+                    query = query.Where(t => filter.Types.Contains(t.Type));
+                }
+                else if (filter.Type.HasValue)
+                {
+                    query = query.Where(t => t.Type == filter.Type.Value);
+                }
+
+                if (filter.CategoryIds is { Count: > 0 })
+                {
+                    query = query.Where(t =>
+                        (t.CategoryId.HasValue && filter.CategoryIds.Contains(t.CategoryId.Value)) ||
+                        (t.SubcategoryId.HasValue && filter.CategoryIds.Contains(t.SubcategoryId.Value)));
+                }
+
+                if (!string.IsNullOrWhiteSpace(filter.SearchTerm))
+                {
+                    var term = filter.SearchTerm.Trim().ToLower();
+                    query = query.Where(t => t.Description.ToLower().Contains(term));
+                }
+            }
+
+            var results = await query
+                .OrderByDescending(t => t.Date)
+                .ThenByDescending(t => t.CreatedAtUtc)
+                .ToListAsync(cancellationToken);
+
+            var dtos = results.Select(MapToDto).ToList();
+            return Result<IReadOnlyList<TransactionDto>>.Success(dtos);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Database error while retrieving transactions for user {UserId}", userId);
+            return Result<IReadOnlyList<TransactionDto>>.Failure("A database error occurred while retrieving transactions.", "DATABASE_ERROR");
+        }
     }
 
     public async Task<Result<TransactionDto>> GetTransactionByIdAsync(
@@ -73,20 +90,37 @@ public class TransactionService(
         Guid id,
         CancellationToken cancellationToken = default)
     {
-        await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
-
-        var transaction = await context.Transactions
-            .AsNoTracking()
-            .Include(t => t.Category)
-            .Include(t => t.Subcategory)
-            .FirstOrDefaultAsync(t => t.Id == id && t.UserId == userId, cancellationToken);
-
-        if (transaction is null)
+        if (string.IsNullOrWhiteSpace(userId))
         {
-            return Result<TransactionDto>.Failure("Transaction not found.", "NOT_FOUND");
+            return Result<TransactionDto>.Failure("User ID cannot be empty.", "INVALID_USER_ID");
         }
 
-        return Result<TransactionDto>.Success(MapToDto(transaction));
+        try
+        {
+            await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
+
+            var transaction = await context.Transactions
+                .AsNoTracking()
+                .Include(t => t.Category)
+                .Include(t => t.Subcategory)
+                .FirstOrDefaultAsync(t => t.Id == id && t.UserId == userId, cancellationToken);
+
+            if (transaction is null)
+            {
+                return Result<TransactionDto>.Failure("Transaction not found.", "NOT_FOUND");
+            }
+
+            return Result<TransactionDto>.Success(MapToDto(transaction));
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Database error while retrieving transaction {TransactionId} for user {UserId}", id, userId);
+            return Result<TransactionDto>.Failure("A database error occurred while retrieving the transaction.", "DATABASE_ERROR");
+        }
     }
 
     public async Task<Result<TransactionDto>> CreateTransactionAsync(
@@ -94,9 +128,30 @@ public class TransactionService(
         CreateTransactionRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (string.IsNullOrWhiteSpace(userId))
+        {
+            return Result<TransactionDto>.Failure("User ID cannot be empty.", "INVALID_USER_ID");
+        }
+
+        if (request is null)
+        {
+            return Result<TransactionDto>.Failure("Request cannot be null.", "INVALID_REQUEST");
+        }
+
         if (string.IsNullOrWhiteSpace(request.Description))
         {
             return Result<TransactionDto>.Failure("Description is required.", "INVALID_DESCRIPTION");
+        }
+
+        var trimmedDescription = request.Description.Trim();
+        if (trimmedDescription.Length > 250)
+        {
+            return Result<TransactionDto>.Failure("Description cannot exceed 250 characters.", "MAX_LENGTH_EXCEEDED");
+        }
+
+        if (request.Notes is { Length: > 1000 })
+        {
+            return Result<TransactionDto>.Failure("Notes cannot exceed 1000 characters.", "MAX_LENGTH_EXCEEDED");
         }
 
         if (request.SubcategoryId.HasValue && !request.CategoryId.HasValue)
@@ -104,73 +159,85 @@ public class TransactionService(
             return Result<TransactionDto>.Failure("Subcategory cannot be specified without a parent category.", "INVALID_CATEGORY_HIERARCHY");
         }
 
-        await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
-
-        Category? category = null;
-        if (request.CategoryId.HasValue)
+        try
         {
-            category = await context.Categories
-                .AsNoTracking()
-                .FirstOrDefaultAsync(c => c.Id == request.CategoryId.Value && c.UserId == userId, cancellationToken);
+            await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
 
-            if (category is null)
+            Category? category = null;
+            if (request.CategoryId.HasValue)
             {
-                return Result<TransactionDto>.Failure("Category not found.", "CATEGORY_NOT_FOUND");
+                category = await context.Categories
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(c => c.Id == request.CategoryId.Value && c.UserId == userId, cancellationToken);
+
+                if (category is null)
+                {
+                    return Result<TransactionDto>.Failure("Category not found.", "CATEGORY_NOT_FOUND");
+                }
             }
+
+            Category? subcategory = null;
+            if (request.SubcategoryId.HasValue)
+            {
+                subcategory = await context.Categories
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(c => c.Id == request.SubcategoryId.Value && c.UserId == userId, cancellationToken);
+
+                if (subcategory is null)
+                {
+                    return Result<TransactionDto>.Failure("Subcategory not found.", "SUBCATEGORY_NOT_FOUND");
+                }
+
+                if (subcategory.ParentCategoryId != request.CategoryId!.Value)
+                {
+                    return Result<TransactionDto>.Failure("Subcategory does not belong to the specified parent category.", "INVALID_SUBCATEGORY");
+                }
+            }
+
+            var transaction = new Transaction
+            {
+                Id = Guid.NewGuid(),
+                UserId = userId,
+                Date = request.Date,
+                Amount = request.Amount,
+                Description = trimmedDescription,
+                Type = request.Type,
+                CategoryId = request.CategoryId,
+                SubcategoryId = request.SubcategoryId,
+                Notes = request.Notes,
+                CreatedAtUtc = DateTime.UtcNow
+            };
+
+            context.Transactions.Add(transaction);
+            await context.SaveChangesAsync(cancellationToken);
+
+            logger.LogInformation("Created transaction {TransactionId} for user {UserId}", transaction.Id, userId);
+
+            var dto = new TransactionDto(
+                Id: transaction.Id,
+                Date: transaction.Date,
+                Amount: transaction.Amount,
+                Description: transaction.Description,
+                Type: transaction.Type,
+                CategoryId: transaction.CategoryId,
+                CategoryName: category?.Name,
+                SubcategoryId: transaction.SubcategoryId,
+                SubcategoryName: subcategory?.Name,
+                Notes: transaction.Notes,
+                CreatedAtUtc: transaction.CreatedAtUtc
+            );
+
+            return Result<TransactionDto>.Success(dto);
         }
-
-        Category? subcategory = null;
-        if (request.SubcategoryId.HasValue)
+        catch (OperationCanceledException)
         {
-            subcategory = await context.Categories
-                .AsNoTracking()
-                .FirstOrDefaultAsync(c => c.Id == request.SubcategoryId.Value && c.UserId == userId, cancellationToken);
-
-            if (subcategory is null)
-            {
-                return Result<TransactionDto>.Failure("Subcategory not found.", "SUBCATEGORY_NOT_FOUND");
-            }
-
-            if (subcategory.ParentCategoryId != request.CategoryId!.Value)
-            {
-                return Result<TransactionDto>.Failure("Subcategory does not belong to the specified parent category.", "INVALID_SUBCATEGORY");
-            }
+            throw;
         }
-
-        var transaction = new Transaction
+        catch (Exception ex)
         {
-            Id = Guid.NewGuid(),
-            UserId = userId,
-            Date = request.Date,
-            Amount = request.Amount,
-            Description = request.Description.Trim(),
-            Type = request.Type,
-            CategoryId = request.CategoryId,
-            SubcategoryId = request.SubcategoryId,
-            Notes = request.Notes,
-            CreatedAtUtc = DateTime.UtcNow
-        };
-
-        context.Transactions.Add(transaction);
-        await context.SaveChangesAsync(cancellationToken);
-
-        logger.LogInformation("Created transaction {TransactionId} for user {UserId}", transaction.Id, userId);
-
-        var dto = new TransactionDto(
-            Id: transaction.Id,
-            Date: transaction.Date,
-            Amount: transaction.Amount,
-            Description: transaction.Description,
-            Type: transaction.Type,
-            CategoryId: transaction.CategoryId,
-            CategoryName: category?.Name,
-            SubcategoryId: transaction.SubcategoryId,
-            SubcategoryName: subcategory?.Name,
-            Notes: transaction.Notes,
-            CreatedAtUtc: transaction.CreatedAtUtc
-        );
-
-        return Result<TransactionDto>.Success(dto);
+            logger.LogError(ex, "Database error while creating transaction for user {UserId}", userId);
+            return Result<TransactionDto>.Failure("A database error occurred while creating the transaction.", "DATABASE_ERROR");
+        }
     }
 
     public async Task<Result<TransactionDto>> UpdateTransactionAsync(
@@ -179,9 +246,30 @@ public class TransactionService(
         UpdateTransactionRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (string.IsNullOrWhiteSpace(userId))
+        {
+            return Result<TransactionDto>.Failure("User ID cannot be empty.", "INVALID_USER_ID");
+        }
+
+        if (request is null)
+        {
+            return Result<TransactionDto>.Failure("Request cannot be null.", "INVALID_REQUEST");
+        }
+
         if (string.IsNullOrWhiteSpace(request.Description))
         {
             return Result<TransactionDto>.Failure("Description is required.", "INVALID_DESCRIPTION");
+        }
+
+        var trimmedDescription = request.Description.Trim();
+        if (trimmedDescription.Length > 250)
+        {
+            return Result<TransactionDto>.Failure("Description cannot exceed 250 characters.", "MAX_LENGTH_EXCEEDED");
+        }
+
+        if (request.Notes is { Length: > 1000 })
+        {
+            return Result<TransactionDto>.Failure("Notes cannot exceed 1000 characters.", "MAX_LENGTH_EXCEEDED");
         }
 
         if (request.SubcategoryId.HasValue && !request.CategoryId.HasValue)
@@ -189,74 +277,86 @@ public class TransactionService(
             return Result<TransactionDto>.Failure("Subcategory cannot be specified without a parent category.", "INVALID_CATEGORY_HIERARCHY");
         }
 
-        await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
-
-        var transaction = await context.Transactions
-            .FirstOrDefaultAsync(t => t.Id == id && t.UserId == userId, cancellationToken);
-
-        if (transaction is null)
+        try
         {
-            return Result<TransactionDto>.Failure("Transaction not found.", "NOT_FOUND");
-        }
+            await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
 
-        Category? category = null;
-        if (request.CategoryId.HasValue)
-        {
-            category = await context.Categories
-                .AsNoTracking()
-                .FirstOrDefaultAsync(c => c.Id == request.CategoryId.Value && c.UserId == userId, cancellationToken);
+            var transaction = await context.Transactions
+                .FirstOrDefaultAsync(t => t.Id == id && t.UserId == userId, cancellationToken);
 
-            if (category is null)
+            if (transaction is null)
             {
-                return Result<TransactionDto>.Failure("Category not found.", "CATEGORY_NOT_FOUND");
-            }
-        }
-
-        Category? subcategory = null;
-        if (request.SubcategoryId.HasValue)
-        {
-            subcategory = await context.Categories
-                .AsNoTracking()
-                .FirstOrDefaultAsync(c => c.Id == request.SubcategoryId.Value && c.UserId == userId, cancellationToken);
-
-            if (subcategory is null)
-            {
-                return Result<TransactionDto>.Failure("Subcategory not found.", "SUBCATEGORY_NOT_FOUND");
+                return Result<TransactionDto>.Failure("Transaction not found.", "NOT_FOUND");
             }
 
-            if (subcategory.ParentCategoryId != request.CategoryId!.Value)
+            Category? category = null;
+            if (request.CategoryId.HasValue)
             {
-                return Result<TransactionDto>.Failure("Subcategory does not belong to the specified parent category.", "INVALID_SUBCATEGORY");
+                category = await context.Categories
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(c => c.Id == request.CategoryId.Value && c.UserId == userId, cancellationToken);
+
+                if (category is null)
+                {
+                    return Result<TransactionDto>.Failure("Category not found.", "CATEGORY_NOT_FOUND");
+                }
             }
+
+            Category? subcategory = null;
+            if (request.SubcategoryId.HasValue)
+            {
+                subcategory = await context.Categories
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(c => c.Id == request.SubcategoryId.Value && c.UserId == userId, cancellationToken);
+
+                if (subcategory is null)
+                {
+                    return Result<TransactionDto>.Failure("Subcategory not found.", "SUBCATEGORY_NOT_FOUND");
+                }
+
+                if (subcategory.ParentCategoryId != request.CategoryId!.Value)
+                {
+                    return Result<TransactionDto>.Failure("Subcategory does not belong to the specified parent category.", "INVALID_SUBCATEGORY");
+                }
+            }
+
+            transaction.Date = request.Date;
+            transaction.Amount = request.Amount;
+            transaction.Description = trimmedDescription;
+            transaction.Type = request.Type;
+            transaction.CategoryId = request.CategoryId;
+            transaction.SubcategoryId = request.SubcategoryId;
+            transaction.Notes = request.Notes;
+
+            await context.SaveChangesAsync(cancellationToken);
+
+            logger.LogInformation("Updated transaction {TransactionId} for user {UserId}", transaction.Id, userId);
+
+            var dto = new TransactionDto(
+                Id: transaction.Id,
+                Date: transaction.Date,
+                Amount: transaction.Amount,
+                Description: transaction.Description,
+                Type: transaction.Type,
+                CategoryId: transaction.CategoryId,
+                CategoryName: category?.Name,
+                SubcategoryId: transaction.SubcategoryId,
+                SubcategoryName: subcategory?.Name,
+                Notes: transaction.Notes,
+                CreatedAtUtc: transaction.CreatedAtUtc
+            );
+
+            return Result<TransactionDto>.Success(dto);
         }
-
-        transaction.Date = request.Date;
-        transaction.Amount = request.Amount;
-        transaction.Description = request.Description.Trim();
-        transaction.Type = request.Type;
-        transaction.CategoryId = request.CategoryId;
-        transaction.SubcategoryId = request.SubcategoryId;
-        transaction.Notes = request.Notes;
-
-        await context.SaveChangesAsync(cancellationToken);
-
-        logger.LogInformation("Updated transaction {TransactionId} for user {UserId}", transaction.Id, userId);
-
-        var dto = new TransactionDto(
-            Id: transaction.Id,
-            Date: transaction.Date,
-            Amount: transaction.Amount,
-            Description: transaction.Description,
-            Type: transaction.Type,
-            CategoryId: transaction.CategoryId,
-            CategoryName: category?.Name,
-            SubcategoryId: transaction.SubcategoryId,
-            SubcategoryName: subcategory?.Name,
-            Notes: transaction.Notes,
-            CreatedAtUtc: transaction.CreatedAtUtc
-        );
-
-        return Result<TransactionDto>.Success(dto);
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Database error while updating transaction {TransactionId} for user {UserId}", id, userId);
+            return Result<TransactionDto>.Failure("A database error occurred while updating the transaction.", "DATABASE_ERROR");
+        }
     }
 
     public async Task<Result> DeleteTransactionAsync(
@@ -264,22 +364,39 @@ public class TransactionService(
         Guid id,
         CancellationToken cancellationToken = default)
     {
-        await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
-
-        var transaction = await context.Transactions
-            .FirstOrDefaultAsync(t => t.Id == id && t.UserId == userId, cancellationToken);
-
-        if (transaction is null)
+        if (string.IsNullOrWhiteSpace(userId))
         {
-            return Result.Failure("Transaction not found.", "NOT_FOUND");
+            return Result.Failure("User ID cannot be empty.", "INVALID_USER_ID");
         }
 
-        context.Transactions.Remove(transaction);
-        await context.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
 
-        logger.LogInformation("Deleted transaction {TransactionId} for user {UserId}", id, userId);
+            var transaction = await context.Transactions
+                .FirstOrDefaultAsync(t => t.Id == id && t.UserId == userId, cancellationToken);
 
-        return Result.Success();
+            if (transaction is null)
+            {
+                return Result.Failure("Transaction not found.", "NOT_FOUND");
+            }
+
+            context.Transactions.Remove(transaction);
+            await context.SaveChangesAsync(cancellationToken);
+
+            logger.LogInformation("Deleted transaction {TransactionId} for user {UserId}", id, userId);
+
+            return Result.Success();
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Database error while deleting transaction {TransactionId} for user {UserId}", id, userId);
+            return Result.Failure("A database error occurred while deleting the transaction.", "DATABASE_ERROR");
+        }
     }
 
     public async Task<Result<int>> DeleteTransactionsBulkAsync(
@@ -287,20 +404,42 @@ public class TransactionService(
         IReadOnlyList<Guid> transactionIds,
         CancellationToken cancellationToken = default)
     {
+        if (string.IsNullOrWhiteSpace(userId))
+        {
+            return Result<int>.Failure("User ID cannot be empty.", "INVALID_USER_ID");
+        }
+
+        if (transactionIds is null)
+        {
+            return Result<int>.Failure("Transaction IDs cannot be null.", "INVALID_REQUEST");
+        }
+
         if (transactionIds.Count == 0)
         {
             return Result<int>.Success(0);
         }
 
-        await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
+        try
+        {
+            await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
 
-        var affected = await context.Transactions
-            .Where(t => t.UserId == userId && transactionIds.Contains(t.Id))
-            .ExecuteDeleteAsync(cancellationToken);
+            var affected = await context.Transactions
+                .Where(t => t.UserId == userId && transactionIds.Contains(t.Id))
+                .ExecuteDeleteAsync(cancellationToken);
 
-        logger.LogInformation("Bulk deleted {Count} transactions for user {UserId}", affected, userId);
+            logger.LogInformation("Bulk deleted {Count} transactions for user {UserId}", affected, userId);
 
-        return Result<int>.Success(affected);
+            return Result<int>.Success(affected);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Database error while bulk deleting transactions for user {UserId}", userId);
+            return Result<int>.Failure("A database error occurred while deleting transactions.", "DATABASE_ERROR");
+        }
     }
 
     private static TransactionDto MapToDto(Transaction transaction) =>

@@ -98,27 +98,7 @@ else
 }
 
 <CategoryDialog @ref="_categoryDialog" OnSave="HandleCategorySaved" />
-
-@if (_categoryToDeleteId.HasValue)
-{
-    <div class="modal fade show d-block confirm-dialog" tabindex="-1" role="dialog" style="background-color: rgba(0,0,0,0.5);">
-        <div class="modal-dialog">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <h5 class="modal-title">Confirm Delete</h5>
-                    <button type="button" class="btn-close" aria-label="Close" @onclick="CancelDelete"></button>
-                </div>
-                <div class="modal-body">
-                    <p>Are you sure you want to delete category <strong>@_categoryToDeleteName</strong>?</p>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" @onclick="CancelDelete">Cancel</button>
-                    <button type="button" class="btn btn-danger" @onclick="ExecuteDeleteAsync">Delete</button>
-                </div>
-            </div>
-        </div>
-    </div>
-}
+<ConfirmDialog @ref="_confirmDialog" OnConfirmed="ExecuteDeleteAsync" OnCancel="CancelDelete" />
 
 @code {
     [CascadingParameter]
@@ -130,9 +110,9 @@ else
     private string? _errorMessage;
 
     private CategoryDialog? _categoryDialog;
+    private ConfirmDialog? _confirmDialog;
 
     private Guid? _categoryToDeleteId;
-    private string? _categoryToDeleteName;
 
     protected override async Task OnInitializedAsync()
     {
@@ -266,13 +246,12 @@ else
     private void ConfirmDelete(Guid categoryId, string categoryName)
     {
         _categoryToDeleteId = categoryId;
-        _categoryToDeleteName = categoryName;
+        _confirmDialog?.Show("Confirm Delete", $"Are you sure you want to delete category {categoryName}?", "Delete");
     }
 
     private void CancelDelete()
     {
         _categoryToDeleteId = null;
-        _categoryToDeleteName = null;
     }
 
     private async Task ExecuteDeleteAsync()
@@ -284,7 +263,6 @@ else
 
         var categoryId = _categoryToDeleteId.Value;
         _categoryToDeleteId = null;
-        _categoryToDeleteName = null;
 
         var result = await CategoryService.DeleteCategoryAsync(_userId, categoryId);
         if (!result.IsSuccess)

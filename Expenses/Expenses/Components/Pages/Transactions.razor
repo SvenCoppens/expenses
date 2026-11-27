@@ -1,6 +1,7 @@
 @page "/transactions"
 @attribute [Authorize]
 @rendermode InteractiveServer
+@implements IDisposable
 
 @using System.ComponentModel.DataAnnotations
 @using System.Globalization
@@ -211,7 +212,7 @@ else
                                 </select>
                             </td>
                             <td>
-                                <input type="number" step="0.01" class="form-control form-control-sm text-end" value="@_editRow.Amount.ToString(CultureInfo.InvariantCulture)" @onchange="OnEditAmountChanged" />
+                                <input type="number" step="0.01" class="form-control form-control-sm text-end" value="@(_editRow.Amount?.ToString(CultureInfo.InvariantCulture) ?? string.Empty)" @onchange="OnEditAmountChanged" />
                             </td>
                             <td>
                                 <input type="text" class="form-control form-control-sm" placeholder="Notes" value="@_editRow.Notes" @onchange="OnEditNotesChanged" />
@@ -291,6 +292,7 @@ else
     private ConfirmDialog? _confirmSingleDialog;
     private ConfirmDialog? _confirmBulkDialog;
     private Guid? _singleTransactionToDeleteId;
+    private CancellationTokenSource? _filterCts;
 
     private decimal _totalIncome;
     private decimal _totalExpenses;
@@ -377,11 +379,21 @@ else
             return;
         }
 
+        _filterCts?.Cancel();
+        _filterCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _filterCts = cts;
+
         _isLoading = true;
         try
         {
             var filter = _filterVm.ToFilter();
-            var result = await TransactionService.GetTransactionsAsync(_userId, filter);
+            var result = await TransactionService.GetTransactionsAsync(_userId, filter, cts.Token);
+            if (cts.IsCancellationRequested)
+            {
+                return;
+            }
+
             if (result.IsSuccess && result.Value != null)
             {
                 _transactions = result.Value.ToList();
@@ -406,10 +418,23 @@ else
                 }
             }
         }
+        catch (OperationCanceledException)
+        {
+            // Superseded by a newer filter query
+        }
         finally
         {
-            _isLoading = false;
+            if (ReferenceEquals(_filterCts, cts))
+            {
+                _isLoading = false;
+            }
         }
+    }
+
+    public void Dispose()
+    {
+        _filterCts?.Cancel();
+        _filterCts?.Dispose();
     }
 
     private async Task OnPresetChangedAsync()
@@ -691,9 +716,11 @@ else
 
     private void OnEditAmountChanged(ChangeEventArgs e)
     {
-        if (_editRow != null && decimal.TryParse(e.Value?.ToString(), NumberStyles.Any, CultureInfo.InvariantCulture, out var amount))
+        if (_editRow != null)
         {
-            _editRow.Amount = amount;
+            _editRow.Amount = decimal.TryParse(e.Value?.ToString(), NumberStyles.Any, CultureInfo.InvariantCulture, out var amount)
+                ? amount
+                : null;
         }
     }
 

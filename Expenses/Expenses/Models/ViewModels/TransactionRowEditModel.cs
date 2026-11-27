@@ -11,9 +11,9 @@ public class TransactionRowEditModel
     [Required(ErrorMessage = "Date is required.")]
     public DateOnly Date { get; set; } = DateOnly.FromDateTime(DateTime.UtcNow);
 
-    [Required]
+    [Required(ErrorMessage = "Amount is required.")]
     [Range(0.01, 1_000_000_000, ErrorMessage = "Amount must be greater than zero.")]
-    public decimal Amount { get; set; }
+    public decimal? Amount { get; set; }
 
     [Required(ErrorMessage = "Description is required.")]
     [StringLength(250, ErrorMessage = "Description cannot exceed 250 characters.")]
@@ -42,7 +42,7 @@ public class TransactionRowEditModel
 
     public UpdateTransactionRequest ToRequest() => new(
         Date: Date,
-        Amount: Amount,
+        Amount: Amount ?? 0m,
         Description: Description?.Trim() ?? string.Empty,
         Type: Type,
         CategoryId: CategoryId,
