@@ -14,8 +14,8 @@ public class TransactionFilterViewModel
     public string DatePreset { get; set; } = PresetThisMonth;
     public DateOnly? StartDate { get; set; }
     public DateOnly? EndDate { get; set; }
-    public TransactionType? Type { get; set; }
-    public Guid? SelectedCategoryId { get; set; }
+    public HashSet<TransactionType> SelectedTypes { get; set; } = [];
+    public HashSet<Guid> SelectedCategoryIds { get; set; } = [];
     public string? SearchTerm { get; set; }
 
     public TransactionFilterViewModel(DateOnly? referenceDate = null)
@@ -59,8 +59,8 @@ public class TransactionFilterViewModel
 
     public void Reset(DateOnly? referenceDate = null)
     {
-        Type = null;
-        SelectedCategoryId = null;
+        SelectedTypes.Clear();
+        SelectedCategoryIds.Clear();
         SearchTerm = null;
         ApplyPreset(PresetThisMonth, referenceDate);
     }
@@ -68,8 +68,9 @@ public class TransactionFilterViewModel
     public TransactionFilter ToFilter() => new(
         StartDate: StartDate,
         EndDate: EndDate,
-        CategoryIds: SelectedCategoryId.HasValue ? [SelectedCategoryId.Value] : null,
-        Type: Type,
-        SearchTerm: string.IsNullOrWhiteSpace(SearchTerm) ? null : SearchTerm.Trim()
+        CategoryIds: SelectedCategoryIds.Count > 0 ? [.. SelectedCategoryIds] : null,
+        Type: SelectedTypes.Count == 1 ? SelectedTypes.First() : null,
+        SearchTerm: string.IsNullOrWhiteSpace(SearchTerm) ? null : SearchTerm.Trim(),
+        Types: SelectedTypes.Count > 0 ? [.. SelectedTypes] : null
     );
 }

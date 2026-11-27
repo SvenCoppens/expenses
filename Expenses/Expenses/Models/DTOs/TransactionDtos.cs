@@ -41,5 +41,6 @@ public sealed record TransactionFilter(
     DateOnly? EndDate = null,
     IReadOnlyList<Guid>? CategoryIds = null,
     TransactionType? Type = null,
-    string? SearchTerm = null
+    string? SearchTerm = null,
+    IReadOnlyList<TransactionType>? Types = null
 );

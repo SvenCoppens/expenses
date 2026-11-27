@@ -63,29 +63,21 @@
         </div>
         <div class="col-md-2">
             <label class="form-label small" for="type-select">Type</label>
-            <select id="type-select" class="form-select form-select-sm" @bind="_filterVm.Type" @bind:after="LoadTransactionsAsync">
-                <option value="">All Types</option>
-                <option value="@TransactionType.Expense">Expense</option>
-                <option value="@TransactionType.Income">Income</option>
-                <option value="@TransactionType.Transfer">Transfer</option>
-            </select>
+            <MultiSelectDropdown TValue="TransactionType"
+                                 Id="type-select"
+                                 AllLabel="All Types"
+                                 Options="_typeFilterOptions"
+                                 SelectedValues="_filterVm.SelectedTypes"
+                                 SelectedValuesChanged="OnTypeFilterChangedAsync" />
         </div>
         <div class="col-md-2">
             <label class="form-label small" for="category-select">Category</label>
-            <select id="category-select" class="form-select form-select-sm" @bind="_filterVm.SelectedCategoryId" @bind:after="LoadTransactionsAsync">
-                <option value="">All Categories</option>
-                @foreach (var parent in _categories)
-                {
-                    <option value="@parent.Id">@parent.Name</option>
-                    @if (parent.Subcategories != null)
-                    {
-                        @foreach (var sub in parent.Subcategories)
-                        {
-                            <option value="@sub.Id">&nbsp;&nbsp;-- @sub.Name</option>
-                        }
-                    }
-                }
-            </select>
+            <MultiSelectDropdown TValue="Guid"
+                                 Id="category-select"
+                                 AllLabel="All Categories"
+                                 Options="GetCategoryFilterOptions()"
+                                 SelectedValues="_filterVm.SelectedCategoryIds"
+                                 SelectedValuesChanged="OnCategoryFilterChangedAsync" />
         </div>
         <div class="col-md-2">
             <label class="form-label small" for="search-input">Search</label>
@@ -303,6 +295,42 @@ else
     private decimal _totalIncome;
     private decimal _totalExpenses;
     private decimal _netBalance;
+
+    private static readonly IReadOnlyList<MultiSelectDropdown<TransactionType>.MultiSelectOption<TransactionType>> _typeFilterOptions =
+    [
+        new(TransactionType.Expense, "Expense", nameof(TransactionType.Expense)),
+        new(TransactionType.Income, "Income", nameof(TransactionType.Income)),
+        new(TransactionType.Transfer, "Transfer", nameof(TransactionType.Transfer))
+    ];
+
+    private IReadOnlyList<MultiSelectDropdown<Guid>.MultiSelectOption<Guid>> GetCategoryFilterOptions()
+    {
+        var options = new List<MultiSelectDropdown<Guid>.MultiSelectOption<Guid>>();
+        foreach (var parent in _categories)
+        {
+            options.Add(new(parent.Id, parent.Name, parent.Id.ToString("N")));
+            if (parent.Subcategories != null)
+            {
+                foreach (var sub in parent.Subcategories)
+                {
+                    options.Add(new(sub.Id, sub.Name, sub.Id.ToString("N"), IsIndented: true));
+                }
+            }
+        }
+        return options;
+    }
+
+    private Task OnTypeFilterChangedAsync(HashSet<TransactionType> selected)
+    {
+        _filterVm.SelectedTypes = selected;
+        return LoadTransactionsAsync();
+    }
+
+    private Task OnCategoryFilterChangedAsync(HashSet<Guid> selected)
+    {
+        _filterVm.SelectedCategoryIds = selected;
+        return LoadTransactionsAsync();
+    }
 
     protected override async Task OnInitializedAsync()
     {

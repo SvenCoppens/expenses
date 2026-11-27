@@ -443,8 +443,9 @@ public sealed class ExpenseTrackerUiIntegrationTests : TestContext, IClassFixtur
         var cut = RenderComponent<Transactions>();
         cut.Markup.Should().Contain("2 transactions");
 
-        // Act - Select Type = Expense
-        cut.Find("#type-select").Change(TransactionType.Expense.ToString());
+        // Act - Select Type = Expense from multi-select dropdown
+        cut.Find("#type-select").Click();
+        cut.Find($"#type-select-opt-{nameof(TransactionType.Expense)}").Change(true);
 
         // Assert - Filtered grid updates via real service query
         cut.Markup.Should().Contain("1 transactions");

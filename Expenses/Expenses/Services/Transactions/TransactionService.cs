@@ -36,7 +36,11 @@ public class TransactionService(
                 query = query.Where(t => t.Date <= filter.EndDate.Value);
             }
 
-            if (filter.Type.HasValue)
+            if (filter.Types is { Count: > 0 })
+            {
+                query = query.Where(t => filter.Types.Contains(t.Type));
+            }
+            else if (filter.Type.HasValue)
             {
                 query = query.Where(t => t.Type == filter.Type.Value);
             }

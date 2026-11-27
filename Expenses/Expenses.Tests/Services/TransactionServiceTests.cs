@@ -939,6 +939,28 @@ public sealed class TransactionServiceTests : IClassFixture<SqliteTestDbFixture>
     }
 
     [Fact]
+    public async Task GetTransactionsAsync_WithMultipleTypesFilter_FiltersCorrectly()
+    {
+        // Arrange
+        var sut = CreateSut();
+        var userId = CreateUserId();
+
+        await SeedTransactionAsync(userId, amount: 20m, description: "Grocery Store", type: TransactionType.Expense);
+        await SeedTransactionAsync(userId, amount: 2000m, description: "Salary Deposit", type: TransactionType.Income);
+        await SeedTransactionAsync(userId, amount: 100m, description: "Checking to Savings", type: TransactionType.Transfer);
+
+        var filter = new TransactionFilter(Types: [TransactionType.Expense, TransactionType.Income]);
+
+        // Act
+        var result = await sut.GetTransactionsAsync(userId, filter);
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        result.Value.Should().HaveCount(2);
+        result.Value!.Select(t => t.Type).Should().BeEquivalentTo([TransactionType.Expense, TransactionType.Income]);
+    }
+
+    [Fact]
     public async Task GetTransactionsAsync_WithCategoryIdsFilter_MatchesDirectCategory()
     {
         // Arrange

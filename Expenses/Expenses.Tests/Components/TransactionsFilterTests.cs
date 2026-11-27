@@ -41,8 +41,8 @@ public sealed class TransactionsFilterTests : BunitTestContext
         vm.DatePreset.Should().Be(TransactionFilterViewModel.PresetThisMonth);
         vm.StartDate.Should().Be(expectedStart);
         vm.EndDate.Should().Be(expectedEnd);
-        vm.Type.Should().BeNull();
-        vm.SelectedCategoryId.Should().BeNull();
+        vm.SelectedTypes.Should().BeEmpty();
+        vm.SelectedCategoryIds.Should().BeEmpty();
         vm.SearchTerm.Should().BeNull();
     }
 
@@ -187,8 +187,8 @@ public sealed class TransactionsFilterTests : BunitTestContext
         {
             StartDate = new DateOnly(2026, 6, 1),
             EndDate = new DateOnly(2026, 6, 30),
-            Type = TransactionType.Expense,
-            SelectedCategoryId = categoryId,
+            SelectedTypes = [TransactionType.Expense, TransactionType.Income],
+            SelectedCategoryIds = [categoryId],
             SearchTerm = " Groceries "
         };
 
@@ -198,7 +198,8 @@ public sealed class TransactionsFilterTests : BunitTestContext
         // Assert
         filter.StartDate.Should().Be(new DateOnly(2026, 6, 1));
         filter.EndDate.Should().Be(new DateOnly(2026, 6, 30));
-        filter.Type.Should().Be(TransactionType.Expense);
+        filter.Type.Should().BeNull();
+        filter.Types.Should().BeEquivalentTo([TransactionType.Expense, TransactionType.Income]);
         filter.CategoryIds.Should().NotBeNull().And.ContainSingle().Which.Should().Be(categoryId);
         filter.SearchTerm.Should().Be("Groceries");
     }
@@ -229,8 +230,8 @@ public sealed class TransactionsFilterTests : BunitTestContext
             DatePreset = TransactionFilterViewModel.PresetAllTime,
             StartDate = null,
             EndDate = null,
-            Type = TransactionType.Income,
-            SelectedCategoryId = Guid.NewGuid(),
+            SelectedTypes = [TransactionType.Income],
+            SelectedCategoryIds = [Guid.NewGuid()],
             SearchTerm = "Salary"
         };
 
@@ -241,8 +242,8 @@ public sealed class TransactionsFilterTests : BunitTestContext
         vm.DatePreset.Should().Be(TransactionFilterViewModel.PresetThisMonth);
         vm.StartDate.Should().Be(new DateOnly(2026, 10, 1));
         vm.EndDate.Should().Be(new DateOnly(2026, 10, 31));
-        vm.Type.Should().BeNull();
-        vm.SelectedCategoryId.Should().BeNull();
+        vm.SelectedTypes.Should().BeEmpty();
+        vm.SelectedCategoryIds.Should().BeEmpty();
         vm.SearchTerm.Should().BeNull();
     }
 
@@ -270,14 +271,15 @@ public sealed class TransactionsFilterTests : BunitTestContext
         var dateInputs = cut.FindAll("input[type='date']");
         dateInputs.Should().HaveCountGreaterThanOrEqualTo(2, "toolbar must contain From and To date inputs");
 
-        // Assert: Type selector
+        // Assert: Type multi-select selector
         var typeSelect = FindTypeSelect(cut);
         typeSelect.Should().NotBeNull("toolbar must contain a Transaction Type filter");
-        var typeOptions = typeSelect.QuerySelectorAll("option").Select(o => o.TextContent.Trim()).ToList();
-        typeOptions.Should().Contain(o => o.Contains("All", StringComparison.OrdinalIgnoreCase));
-        typeOptions.Should().Contain(o => o.Contains("Expense", StringComparison.OrdinalIgnoreCase));
-        typeOptions.Should().Contain(o => o.Contains("Income", StringComparison.OrdinalIgnoreCase));
-        typeOptions.Should().Contain(o => o.Contains("Transfer", StringComparison.OrdinalIgnoreCase));
+        typeSelect.TextContent.Trim().Should().Be("All Types");
+        typeSelect.Click();
+        var typeLabels = cut.FindAll(".dropdown-menu label").Select(o => o.TextContent.Trim()).ToList();
+        typeLabels.Should().Contain("Expense");
+        typeLabels.Should().Contain("Income");
+        typeLabels.Should().Contain("Transfer");
 
         // Assert: Category selector
         var categorySelect = FindCategorySelect(cut);
@@ -490,49 +492,52 @@ public sealed class TransactionsFilterTests : BunitTestContext
     }
 
     [Fact]
-    public void Transactions_ChangingTypeFilter_RequeriesTransactionsWithType()
+    public void Transactions_ChangingTypeFilter_RequeriesTransactionsWithSelectedTypes()
     {
         // Arrange
         var cut = RenderComponent<Transactions>();
-        var typeSelect = FindTypeSelect(cut);
 
-        // Act: Change type to Expense
-        typeSelect.Change(nameof(TransactionType.Expense));
+        // Act: Open Type multi-select dropdown and select Expense & Income
+        cut.Find("#type-select").Click();
+        cut.Find($"#type-select-opt-{nameof(TransactionType.Expense)}").Change(true);
+        cut.Find($"#type-select-opt-{nameof(TransactionType.Income)}").Change(true);
 
         // Assert
         MockTransactionService.Received().GetTransactionsAsync(
             DefaultUserId,
-            Arg.Is<TransactionFilter>(f => f.Type == TransactionType.Expense),
+            Arg.Is<TransactionFilter>(f =>
+                f.Types != null &&
+                f.Types.Contains(TransactionType.Expense) &&
+                f.Types.Contains(TransactionType.Income)),
             Arg.Any<CancellationToken>());
     }
 
     [Fact]
-    public void Transactions_ChangingCategoryFilter_RequeriesTransactionsWithSelectedCategoryId()
+    public void Transactions_ChangingCategoryFilter_RequeriesTransactionsWithSelectedCategoryIds()
     {
         // Arrange
-        var categoryId = Guid.NewGuid();
-        var category = new CategoryDto(
-            Id: categoryId,
-            Name: "Groceries",
-            ParentCategoryId: null,
-            ColorCode: "#10B981",
-            Icon: null,
-            DisplayOrder: 1,
-            Subcategories: []);
+        var cat1Id = Guid.NewGuid();
+        var cat2Id = Guid.NewGuid();
+        var cat1 = new CategoryDto(cat1Id, "Groceries", null, "#10B981", null, 1, []);
+        var cat2 = new CategoryDto(cat2Id, "Dining", null, "#F59E0B", null, 2, []);
 
         MockCategoryService.GetCategoriesAsync(DefaultUserId, Arg.Any<CancellationToken>())
-            .Returns(Result<IReadOnlyList<CategoryDto>>.Success([category]));
+            .Returns(Result<IReadOnlyList<CategoryDto>>.Success([cat1, cat2]));
 
         var cut = RenderComponent<Transactions>();
-        var categorySelect = FindCategorySelect(cut);
 
-        // Act: Select the category
-        categorySelect.Change(categoryId.ToString());
+        // Act: Open Category multi-select dropdown and select both categories
+        cut.Find("#category-select").Click();
+        cut.Find($"#category-select-opt-{cat1Id:N}").Change(true);
+        cut.Find($"#category-select-opt-{cat2Id:N}").Change(true);
 
         // Assert
         MockTransactionService.Received().GetTransactionsAsync(
             DefaultUserId,
-            Arg.Is<TransactionFilter>(f => f.CategoryIds != null && f.CategoryIds.Contains(categoryId)),
+            Arg.Is<TransactionFilter>(f =>
+                f.CategoryIds != null &&
+                f.CategoryIds.Contains(cat1Id) &&
+                f.CategoryIds.Contains(cat2Id)),
             Arg.Any<CancellationToken>());
     }
 
@@ -560,8 +565,8 @@ public sealed class TransactionsFilterTests : BunitTestContext
         var cut = RenderComponent<Transactions>();
 
         // Set type and search filters
-        var typeSelect = FindTypeSelect(cut);
-        typeSelect.Change(nameof(TransactionType.Expense));
+        cut.Find("#type-select").Click();
+        cut.Find($"#type-select-opt-{nameof(TransactionType.Expense)}").Change(true);
 
         var searchInput = FindSearchInput(cut);
         searchInput.Change("Amazon");
@@ -575,6 +580,7 @@ public sealed class TransactionsFilterTests : BunitTestContext
             DefaultUserId,
             Arg.Is<TransactionFilter>(f =>
                 f.Type == null &&
+                f.Types == null &&
                 f.CategoryIds == null &&
                 f.SearchTerm == null &&
                 f.StartDate.HasValue &&
@@ -597,16 +603,10 @@ public sealed class TransactionsFilterTests : BunitTestContext
                 o.TextContent.Contains("This Month", StringComparison.OrdinalIgnoreCase)));
 
     private static IElement FindTypeSelect(IRenderedComponent<Transactions> cut) =>
-        cut.FindAll("select")
-            .First(s => s.QuerySelectorAll("option").Any(o =>
-                o.GetAttribute("value") == nameof(TransactionType.Expense) ||
-                o.TextContent.Contains("Expense", StringComparison.OrdinalIgnoreCase)));
+        cut.Find("#type-select");
 
     private static IElement FindCategorySelect(IRenderedComponent<Transactions> cut) =>
-        cut.FindAll("select")
-            .First(s => s.QuerySelectorAll("option").Any(o =>
-                o.TextContent.Contains("All Categories", StringComparison.OrdinalIgnoreCase) ||
-                o.TextContent.Contains("Category", StringComparison.OrdinalIgnoreCase)));
+        cut.Find("#category-select");
 
     private static IElement FindSearchInput(IRenderedComponent<Transactions> cut) =>
         cut.FindAll("input")
