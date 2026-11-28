@@ -26,6 +26,7 @@
     <div class="d-flex gap-2">
         <button type="button"
                 class="btn btn-outline-secondary"
+                title="Applies Description, Notes, and Any Text rules to existing uncategorized or CASH transactions (Recipient-only rules apply during import)"
                 disabled="@(_isLoading || _isBusy || _rules.Count == 0)"
                 @onclick="ApplyToExistingAsync">
             <span class="bi bi-magic"></span> Apply to Existing Uncategorized / CASH
@@ -378,7 +379,7 @@ else
         await LoadDataAsync();
     }
 
-    private async Task LoadDataAsync()
+    private async Task LoadDataAsync(bool showLoadingSpinner = true)
     {
         if (string.IsNullOrWhiteSpace(_userId))
         {
@@ -386,7 +387,11 @@ else
             return;
         }
 
-        _isLoading = true;
+        if (showLoadingSpinner)
+        {
+            _isLoading = true;
+        }
+
         _errorMessage = null;
 
         try
@@ -472,6 +477,7 @@ else
         }
 
         _modalError = null;
+        _statusMessage = null;
         if (string.IsNullOrWhiteSpace(_formPattern))
         {
             _modalError = "Pattern is required.";
@@ -533,7 +539,7 @@ else
             }
 
             _showModal = false;
-            await LoadDataAsync();
+            await LoadDataAsync(showLoadingSpinner: false);
         }
         finally
         {
@@ -548,6 +554,7 @@ else
             return;
         }
 
+        _statusMessage = null;
         _isBusy = true;
         try
         {
@@ -558,7 +565,7 @@ else
                 return;
             }
 
-            await LoadDataAsync();
+            await LoadDataAsync(showLoadingSpinner: false);
         }
         finally
         {
@@ -573,6 +580,7 @@ else
             return;
         }
 
+        _statusMessage = null;
         _isBusy = true;
         try
         {
@@ -583,7 +591,7 @@ else
                 return;
             }
 
-            await LoadDataAsync();
+            await LoadDataAsync(showLoadingSpinner: false);
         }
         finally
         {
@@ -598,6 +606,7 @@ else
             return;
         }
 
+        _statusMessage = null;
         _isBusy = true;
         try
         {
@@ -608,7 +617,7 @@ else
                 return;
             }
 
-            await LoadDataAsync();
+            await LoadDataAsync(showLoadingSpinner: false);
         }
         finally
         {

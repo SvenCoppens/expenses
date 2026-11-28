@@ -405,7 +405,7 @@ namespace Expenses.Migrations
                     b.HasOne("Expenses.Models.Entities.Category", "Subcategory")
                         .WithMany()
                         .HasForeignKey("SubcategoryId")
-                        .OnDelete(DeleteBehavior.NoAction);
+                        .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("Category");
 

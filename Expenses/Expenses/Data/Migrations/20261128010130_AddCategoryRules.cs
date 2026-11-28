@@ -43,7 +43,8 @@ namespace Expenses.Migrations
                         name: "FK_CategoryRules_Categories_SubcategoryId",
                         column: x => x.SubcategoryId,
                         principalTable: "Categories",
-                        principalColumn: "Id");
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.SetNull);
                 });
 
             migrationBuilder.CreateIndex(

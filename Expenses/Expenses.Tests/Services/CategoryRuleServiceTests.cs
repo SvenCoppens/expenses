@@ -162,4 +162,75 @@ public class CategoryRuleServiceTests : IClassFixture<SqliteTestDbFixture>
             txs[2].CategoryId.Should().Be(salaryCat.Id);
         }
     }
+
+    [Fact]
+    public async Task CreateRuleAsync_RejectsSubcategoryAsParentCategory()
+    {
+        // Arrange
+        var userId = "rule-sub-parent-" + Guid.NewGuid();
+        var foodCat = new Category { UserId = userId, Name = "Food", DisplayOrder = 1 };
+        var groceriesSub = new Category { UserId = userId, Name = "Groceries", ParentCategoryId = foodCat.Id, DisplayOrder = 1 };
+
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.Users.Add(new ApplicationUser { Id = userId, UserName = userId, Email = $"{userId}@test.local" });
+            ctx.Categories.AddRange(foodCat, groceriesSub);
+            await ctx.SaveChangesAsync();
+        }
+
+        var service = CreateService();
+
+        // Act
+        var result = await service.CreateRuleAsync(userId, new CreateCategoryRuleRequest(
+            "Invalid Parent",
+            RuleMatchField.Description,
+            RuleMatchType.Contains,
+            "COLRUYT",
+            groceriesSub.Id));
+
+        // Assert
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be("INVALID_CATEGORY");
+    }
+
+    [Fact]
+    public async Task DeletingReferencedSubcategory_SetsRuleSubcategoryIdToNull()
+    {
+        // Arrange
+        var userId = "rule-del-sub-" + Guid.NewGuid();
+        var foodCat = new Category { UserId = userId, Name = "Food", DisplayOrder = 1 };
+        var groceriesSub = new Category { UserId = userId, Name = "Groceries", ParentCategoryId = foodCat.Id, DisplayOrder = 1 };
+
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.Users.Add(new ApplicationUser { Id = userId, UserName = userId, Email = $"{userId}@test.local" });
+            ctx.Categories.AddRange(foodCat, groceriesSub);
+            await ctx.SaveChangesAsync();
+        }
+
+        var service = CreateService();
+        var createResult = await service.CreateRuleAsync(userId, new CreateCategoryRuleRequest(
+            "Colruyt",
+            RuleMatchField.Description,
+            RuleMatchType.Contains,
+            "COLRUYT",
+            foodCat.Id,
+            groceriesSub.Id));
+        createResult.IsSuccess.Should().BeTrue();
+
+        // Act
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            var sub = await ctx.Categories.FirstAsync(c => c.Id == groceriesSub.Id);
+            ctx.Categories.Remove(sub);
+            await ctx.SaveChangesAsync();
+        }
+
+        // Assert
+        var rulesResult = await service.GetRulesAsync(userId);
+        rulesResult.IsSuccess.Should().BeTrue();
+        rulesResult.Value.Should().ContainSingle();
+        rulesResult.Value![0].CategoryId.Should().Be(foodCat.Id);
+        rulesResult.Value[0].SubcategoryId.Should().BeNull();
+    }
 }

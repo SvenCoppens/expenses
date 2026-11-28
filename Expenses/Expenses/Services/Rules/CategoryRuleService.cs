@@ -409,7 +409,6 @@ public class CategoryRuleService(
             }
 
             var candidates = await context.Transactions
-                .Include(t => t.Category)
                 .Where(t => t.UserId == userId &&
                             (t.CategoryId == null ||
                              (t.Category != null && t.Category.Name.ToUpper() == "CASH")))
@@ -506,11 +505,11 @@ public class CategoryRuleService(
     {
         var category = await context.Categories
             .AsNoTracking()
-            .FirstOrDefaultAsync(c => c.Id == categoryId && c.UserId == userId, cancellationToken);
+            .FirstOrDefaultAsync(c => c.Id == categoryId && c.UserId == userId && c.ParentCategoryId == null, cancellationToken);
 
         if (category is null)
         {
-            return Result<(string CategoryName, string? SubcategoryName)?>.Failure("Selected category was not found.", "INVALID_CATEGORY");
+            return Result<(string CategoryName, string? SubcategoryName)?>.Failure("Selected parent category was not found.", "INVALID_CATEGORY");
         }
 
         string? subcategoryName = null;

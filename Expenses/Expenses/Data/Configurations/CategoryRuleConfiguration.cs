@@ -39,6 +39,6 @@ public class CategoryRuleConfiguration : IEntityTypeConfiguration<CategoryRule>
         builder.HasOne(r => r.Subcategory)
             .WithMany()
             .HasForeignKey(r => r.SubcategoryId)
-            .OnDelete(DeleteBehavior.NoAction);
+            .OnDelete(DeleteBehavior.SetNull);
     }
 }
