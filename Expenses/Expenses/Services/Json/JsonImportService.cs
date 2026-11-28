@@ -3,6 +3,7 @@ using Expenses.Common;
 using Expenses.Data;
 using Expenses.Models.DTOs;
 using Expenses.Models.Entities;
+using Expenses.Services.Rules;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -18,6 +19,7 @@ public class JsonImportService(
     public async Task<Result<JsonImportPreviewResult>> PreviewImportAsync(
         string userId,
         string jsonPayload,
+        bool ignoreRawCategories = false,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(userId))
@@ -64,6 +66,28 @@ public class JsonImportService(
 
             var existingCategorySet = new HashSet<string>(existingCategories, StringComparer.OrdinalIgnoreCase);
 
+            var rules = await context.CategoryRules
+                .AsNoTracking()
+                .Where(r => r.UserId == userId && r.IsEnabled)
+                .OrderBy(r => r.Priority)
+                .ThenBy(r => r.CreatedAtUtc)
+                .Select(r => new CategoryRuleDto(
+                    r.Id,
+                    r.Name,
+                    r.Priority,
+                    r.IsEnabled,
+                    r.MatchField,
+                    r.MatchType,
+                    r.Pattern,
+                    r.TransactionTypeFilter,
+                    r.MinAmount,
+                    r.MaxAmount,
+                    r.CategoryId,
+                    r.Category != null ? r.Category.Name : string.Empty,
+                    r.SubcategoryId,
+                    r.Subcategory != null ? r.Subcategory.Name : null))
+                .ToListAsync(cancellationToken);
+
             var minDate = parsed.Transactions.Min(t => t.Date).AddDays(-1);
             var maxDate = parsed.Transactions.Max(t => t.Date).AddDays(1);
 
@@ -79,8 +103,44 @@ public class JsonImportService(
             List<string> categoriesToCreate = [];
             var seenNewCategories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            foreach (var tx in parsed.Transactions)
+            foreach (var rawTx in parsed.Transactions)
             {
+                var tx = rawTx;
+                string? matchedRuleName = null;
+
+                if (rules.Count > 0)
+                {
+                    var ruleMatch = CategoryRuleEvaluator.Evaluate(
+                        rules,
+                        new RuleMatchCandidate(tx.Description, tx.Recipient, tx.Notes, tx.Type, tx.Amount));
+
+                    if (ruleMatch is not null)
+                    {
+                        tx = tx with
+                        {
+                            CategoryName = ruleMatch.CategoryName,
+                            SubcategoryName = ruleMatch.SubcategoryName
+                        };
+                        matchedRuleName = ruleMatch.RuleName;
+                    }
+                    else if (ignoreRawCategories)
+                    {
+                        tx = tx with
+                        {
+                            CategoryName = null,
+                            SubcategoryName = null
+                        };
+                    }
+                }
+                else if (ignoreRawCategories)
+                {
+                    tx = tx with
+                    {
+                        CategoryName = null,
+                        SubcategoryName = null
+                    };
+                }
+
                 if (!string.IsNullOrWhiteSpace(tx.CategoryName) &&
                     !existingCategorySet.Contains(tx.CategoryName) &&
                     seenNewCategories.Add(tx.CategoryName))
@@ -100,7 +160,8 @@ public class JsonImportService(
                     Transaction: tx,
                     IsDuplicate: isDuplicate,
                     DuplicateReason: reason,
-                    SelectedByDefault: !isDuplicate));
+                    SelectedByDefault: !isDuplicate,
+                    MatchedRuleName: matchedRuleName));
             }
 
             logger.LogInformation(

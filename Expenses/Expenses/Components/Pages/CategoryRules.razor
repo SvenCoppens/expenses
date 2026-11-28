@@ -1,0 +1,673 @@
+@page "/category-rules"
+@attribute [Authorize]
+@rendermode InteractiveServer
+
+@using System.Globalization
+@using System.Security.Claims
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Authorization
+@using Expenses.Models.DTOs
+@using Expenses.Models.Enums
+@using Expenses.Services.Categories
+@using Expenses.Services.Rules
+
+@inject ICategoryRuleService CategoryRuleService
+@inject ICategoryService CategoryService
+
+<PageTitle>Category Rules - Expenses</PageTitle>
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>
+        <h2 class="mb-0">Category Rules</h2>
+        <p class="text-muted small mb-0">
+            Rules are evaluated from top to bottom (#1 = highest importance). The first matching rule assigns the category.
+        </p>
+    </div>
+    <div class="d-flex gap-2">
+        <button type="button"
+                class="btn btn-outline-secondary"
+                disabled="@(_isLoading || _isBusy || _rules.Count == 0)"
+                @onclick="ApplyToExistingAsync">
+            <span class="bi bi-magic"></span> Apply to Existing Uncategorized / CASH
+        </button>
+        <button type="button"
+                class="btn btn-primary"
+                disabled="@(_isLoading || _isBusy || _categories.Count == 0)"
+                @onclick="OpenAddModal">
+            <span class="bi bi-plus-lg"></span> Add Rule
+        </button>
+    </div>
+</div>
+
+@if (!string.IsNullOrEmpty(_statusMessage))
+{
+    <div class="alert alert-success alert-dismissible fade show" role="alert">
+        <span>@_statusMessage</span>
+        <button type="button" class="btn-close" aria-label="Close" @onclick="() => _statusMessage = null"></button>
+    </div>
+}
+
+@if (!string.IsNullOrEmpty(_errorMessage))
+{
+    <div class="alert alert-danger alert-dismissible fade show" role="alert">
+        <span>@_errorMessage</span>
+        <button type="button" class="btn-close" aria-label="Close" @onclick="() => _errorMessage = null"></button>
+    </div>
+}
+
+@if (_isLoading)
+{
+    <div class="d-flex justify-content-center my-4">
+        <div class="spinner-border text-primary" role="status">
+            <span class="visually-hidden">Loading rules...</span>
+        </div>
+    </div>
+}
+else if (_categories.Count == 0)
+{
+    <div class="alert alert-warning" role="alert">
+        You don't have any categories yet. <a href="categories">Create at least one category</a> before adding rules.
+    </div>
+}
+else if (_rules.Count == 0)
+{
+    <div class="alert alert-info" role="status">
+        No category rules configured yet. Click <strong>Add Rule</strong> to automatically categorize imported transactions (e.g. matching description or recipient instead of <code>CASH</code>).
+    </div>
+}
+else
+{
+    <div class="card shadow-sm mb-4">
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th style="width: 110px;">Importance</th>
+                        <th style="width: 70px;">Active</th>
+                        <th>Rule</th>
+                        <th>Condition</th>
+                        <th>Assigns Category</th>
+                        <th class="text-end" style="width: 150px;">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @for (var i = 0; i < _rules.Count; i++)
+                    {
+                        var rule = _rules[i];
+                        var isFirst = i == 0;
+                        var isLast = i == _rules.Count - 1;
+                        <tr @key="rule.Id" class="@(!rule.IsEnabled ? "table-secondary text-muted" : string.Empty)">
+                            <td>
+                                <div class="d-flex align-items-center gap-1">
+                                    <span class="badge bg-dark">#@rule.Priority</span>
+                                    <div class="btn-group btn-group-sm">
+                                        <button type="button"
+                                                class="btn btn-outline-secondary py-0 px-1"
+                                                title="Move up (higher importance)"
+                                                disabled="@(isFirst || _isBusy)"
+                                                @onclick="() => MoveRuleAsync(rule.Id, moveUp: true)">
+                                            ▲
+                                        </button>
+                                        <button type="button"
+                                                class="btn btn-outline-secondary py-0 px-1"
+                                                title="Move down (lower importance)"
+                                                disabled="@(isLast || _isBusy)"
+                                                @onclick="() => MoveRuleAsync(rule.Id, moveUp: false)">
+                                            ▼
+                                        </button>
+                                    </div>
+                                </div>
+                            </td>
+                            <td>
+                                <div class="form-check form-switch mb-0">
+                                    <input class="form-check-input"
+                                           type="checkbox"
+                                           checked="@rule.IsEnabled"
+                                           disabled="@_isBusy"
+                                           @onchange="e => ToggleRuleAsync(rule.Id, (bool)(e.Value ?? false))" />
+                                </div>
+                            </td>
+                            <td class="fw-semibold">@rule.Name</td>
+                            <td>
+                                <span class="badge bg-light text-dark border">@FormatMatchField(rule.MatchField)</span>
+                                <span class="text-muted small mx-1">@FormatMatchType(rule.MatchType)</span>
+                                <code>@rule.Pattern</code>
+                                @if (rule.TransactionTypeFilter.HasValue)
+                                {
+                                    <span class="badge bg-info-subtle text-info-emphasis border ms-1">@rule.TransactionTypeFilter.Value</span>
+                                }
+                                @if (rule.MinAmount.HasValue || rule.MaxAmount.HasValue)
+                                {
+                                    <span class="badge bg-secondary-subtle text-secondary-emphasis border ms-1">
+                                        @(rule.MinAmount?.ToString("N2", CultureInfo.InvariantCulture) ?? "0") – @(rule.MaxAmount?.ToString("N2", CultureInfo.InvariantCulture) ?? "∞")
+                                    </span>
+                                }
+                            </td>
+                            <td>
+                                <span class="fw-semibold">@rule.CategoryName</span>
+                                @if (!string.IsNullOrWhiteSpace(rule.SubcategoryName))
+                                {
+                                    <span class="text-muted"> / @rule.SubcategoryName</span>
+                                }
+                            </td>
+                            <td class="text-end">
+                                <div class="btn-group btn-group-sm">
+                                    <button type="button" class="btn btn-outline-primary" disabled="@_isBusy" @onclick="() => OpenEditModal(rule)">
+                                        Edit
+                                    </button>
+                                    <button type="button" class="btn btn-outline-danger" disabled="@_isBusy" @onclick="() => DeleteRuleAsync(rule.Id)">
+                                        Delete
+                                    </button>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+
+@if (_rules.Count > 0)
+{
+    <div class="card shadow-sm">
+        <div class="card-header fw-semibold">
+            Test Rules Playground
+        </div>
+        <div class="card-body">
+            <div class="row g-2 align-items-end">
+                <div class="col-md-3">
+                    <label class="form-label small mb-1">Description</label>
+                    <input type="text" class="form-control form-control-sm" @bind="_testDescription" placeholder="e.g. COLRUYT HALLE" />
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small mb-1">Recipient</label>
+                    <input type="text" class="form-control form-control-sm" @bind="_testRecipient" placeholder="e.g. Colruyt Group" />
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small mb-1">Notes</label>
+                    <input type="text" class="form-control form-control-sm" @bind="_testNotes" placeholder="Optional notes" />
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small mb-1">Type</label>
+                    <select class="form-select form-select-sm" @bind="_testType">
+                        <option value="@TransactionType.Expense">Expense</option>
+                        <option value="@TransactionType.Income">Income</option>
+                        <option value="@TransactionType.Transfer">Transfer</option>
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small mb-1">Amount (€)</label>
+                    <input type="number" step="0.01" class="form-control form-control-sm" @bind="_testAmount" />
+                </div>
+                <div class="col-md-1 d-grid">
+                    <button type="button" class="btn btn-sm btn-outline-primary" @onclick="RunRuleTest">Test</button>
+                </div>
+            </div>
+
+            @if (_hasRunTest)
+            {
+                <div class="mt-3">
+                    @if (_testMatchResult is not null)
+                    {
+                        <div class="alert alert-success py-2 mb-0 small">
+                            Matched rule <strong>#@_testMatchResult.Priority (@_testMatchResult.RuleName)</strong>
+                            → Category: <strong>@_testMatchResult.CategoryName</strong>@(string.IsNullOrWhiteSpace(_testMatchResult.SubcategoryName) ? "" : $" / {_testMatchResult.SubcategoryName}")
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="alert alert-secondary py-2 mb-0 small">
+                            No active rule matched these values.
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@if (_showModal)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background-color: rgba(0,0,0,0.5);">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">@(_editingRuleId.HasValue ? "Edit Category Rule" : "Add Category Rule")</h5>
+                    <button type="button" class="btn-close" aria-label="Close" disabled="@_isBusy" @onclick="CloseModal"></button>
+                </div>
+                <div class="modal-body">
+                    @if (!string.IsNullOrEmpty(_modalError))
+                    {
+                        <div class="alert alert-danger py-2 small">@_modalError</div>
+                    }
+
+                    <div class="row g-3">
+                        <div class="col-md-8">
+                            <label class="form-label fw-semibold">Rule Name</label>
+                            <input type="text" class="form-control" @bind="_formName" placeholder="e.g. Colruyt Groceries" />
+                        </div>
+                        <div class="col-md-4 d-flex align-items-end">
+                            <div class="form-check form-switch mb-2">
+                                <input id="rule-enabled-input" class="form-check-input" type="checkbox" @bind="_formIsEnabled" />
+                                <label class="form-check-label" for="rule-enabled-input">Enabled</label>
+                            </div>
+                        </div>
+
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold">Match Field</label>
+                            <select class="form-select" @bind="_formMatchField">
+                                <option value="@RuleMatchField.Description">Description</option>
+                                <option value="@RuleMatchField.Recipient">Recipient</option>
+                                <option value="@RuleMatchField.Notes">Notes / Comment</option>
+                                <option value="@RuleMatchField.AnyText">Any Text (Description, Recipient, Notes)</option>
+                            </select>
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label fw-semibold">Condition</label>
+                            <select class="form-select" @bind="_formMatchType">
+                                <option value="@RuleMatchType.Contains">Contains</option>
+                                <option value="@RuleMatchType.StartsWith">Starts With</option>
+                                <option value="@RuleMatchType.Equals">Equals</option>
+                                <option value="@RuleMatchType.Regex">Regex</option>
+                            </select>
+                        </div>
+                        <div class="col-md-5">
+                            <label class="form-label fw-semibold">Pattern</label>
+                            <input type="text" class="form-control" @bind="_formPattern" placeholder="e.g. COLRUYT" />
+                        </div>
+
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Assign Category</label>
+                            <select class="form-select" value="@_formCategoryId" @onchange="OnCategoryChanged">
+                                @foreach (var cat in _categories)
+                                {
+                                    <option value="@cat.Id">@cat.Name</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Assign Subcategory (optional)</label>
+                            <select class="form-select" @bind="_formSubcategoryId">
+                                <option value="">-- None --</option>
+                                @foreach (var sub in SelectedParentSubcategories)
+                                {
+                                    <option value="@sub.Id">@sub.Name</option>
+                                }
+                            </select>
+                        </div>
+
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold">Transaction Type (optional)</label>
+                            <select class="form-select" @bind="_formTypeFilter">
+                                <option value="">Any Type</option>
+                                <option value="@TransactionType.Expense">Expense</option>
+                                <option value="@TransactionType.Income">Income</option>
+                                <option value="@TransactionType.Transfer">Transfer</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold">Min Amount € (optional)</label>
+                            <input type="number" step="0.01" min="0" class="form-control" @bind="_formMinAmount" />
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold">Max Amount € (optional)</label>
+                            <input type="number" step="0.01" min="0" class="form-control" @bind="_formMaxAmount" />
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" disabled="@_isBusy" @onclick="CloseModal">Cancel</button>
+                    <button type="button" class="btn btn-primary" disabled="@_isBusy" @onclick="SaveRuleAsync">
+                        @(_editingRuleId.HasValue ? "Save Changes" : "Create Rule")
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [CascadingParameter]
+    private Task<AuthenticationState>? AuthStateTask { get; set; }
+
+    private string? _userId;
+    private bool _isLoading = true;
+    private bool _isBusy;
+    private string? _statusMessage;
+    private string? _errorMessage;
+
+    private List<CategoryRuleDto> _rules = [];
+    private List<CategoryDto> _categories = [];
+
+    // Modal state
+    private bool _showModal;
+    private Guid? _editingRuleId;
+    private string? _modalError;
+    private string _formName = string.Empty;
+    private RuleMatchField _formMatchField = RuleMatchField.Description;
+    private RuleMatchType _formMatchType = RuleMatchType.Contains;
+    private string _formPattern = string.Empty;
+    private Guid _formCategoryId;
+    private string? _formSubcategoryId;
+    private string? _formTypeFilter;
+    private decimal? _formMinAmount;
+    private decimal? _formMaxAmount;
+    private bool _formIsEnabled = true;
+
+    // Test playground state
+    private string? _testDescription;
+    private string? _testRecipient;
+    private string? _testNotes;
+    private TransactionType _testType = TransactionType.Expense;
+    private decimal _testAmount = 25.00m;
+    private bool _hasRunTest;
+    private RuleMatchResult? _testMatchResult;
+
+    private IReadOnlyList<CategoryDto> SelectedParentSubcategories =>
+        _categories.FirstOrDefault(c => c.Id == _formCategoryId)?.Subcategories ?? [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthStateTask is not null)
+        {
+            var authState = await AuthStateTask;
+            _userId = authState.User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        }
+
+        await LoadDataAsync();
+    }
+
+    private async Task LoadDataAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_userId))
+        {
+            _isLoading = false;
+            return;
+        }
+
+        _isLoading = true;
+        _errorMessage = null;
+
+        try
+        {
+            var catResult = await CategoryService.GetCategoriesAsync(_userId);
+            if (catResult.IsSuccess && catResult.Value is not null)
+            {
+                _categories = catResult.Value.Where(c => c.ParentCategoryId == null).ToList();
+            }
+
+            var rulesResult = await CategoryRuleService.GetRulesAsync(_userId);
+            if (rulesResult.IsSuccess && rulesResult.Value is not null)
+            {
+                _rules = rulesResult.Value.ToList();
+            }
+            else
+            {
+                _errorMessage = rulesResult.ErrorMessage ?? "Failed to load category rules.";
+            }
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private void OpenAddModal()
+    {
+        _editingRuleId = null;
+        _modalError = null;
+        _formName = string.Empty;
+        _formMatchField = RuleMatchField.Description;
+        _formMatchType = RuleMatchType.Contains;
+        _formPattern = string.Empty;
+        _formCategoryId = _categories.FirstOrDefault()?.Id ?? Guid.Empty;
+        _formSubcategoryId = null;
+        _formTypeFilter = null;
+        _formMinAmount = null;
+        _formMaxAmount = null;
+        _formIsEnabled = true;
+        _showModal = true;
+    }
+
+    private void OpenEditModal(CategoryRuleDto rule)
+    {
+        _editingRuleId = rule.Id;
+        _modalError = null;
+        _formName = rule.Name;
+        _formMatchField = rule.MatchField;
+        _formMatchType = rule.MatchType;
+        _formPattern = rule.Pattern;
+        _formCategoryId = rule.CategoryId;
+        _formSubcategoryId = rule.SubcategoryId?.ToString();
+        _formTypeFilter = rule.TransactionTypeFilter?.ToString();
+        _formMinAmount = rule.MinAmount;
+        _formMaxAmount = rule.MaxAmount;
+        _formIsEnabled = rule.IsEnabled;
+        _showModal = true;
+    }
+
+    private void CloseModal()
+    {
+        if (!_isBusy)
+        {
+            _showModal = false;
+        }
+    }
+
+    private void OnCategoryChanged(ChangeEventArgs e)
+    {
+        if (Guid.TryParse(e.Value?.ToString(), out var id))
+        {
+            _formCategoryId = id;
+            _formSubcategoryId = null;
+        }
+    }
+
+    private async Task SaveRuleAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_userId))
+        {
+            return;
+        }
+
+        _modalError = null;
+        if (string.IsNullOrWhiteSpace(_formPattern))
+        {
+            _modalError = "Pattern is required.";
+            return;
+        }
+
+        if (_formCategoryId == Guid.Empty)
+        {
+            _modalError = "Please select a target category.";
+            return;
+        }
+
+        Guid? subId = Guid.TryParse(_formSubcategoryId, out var parsedSub) ? parsedSub : null;
+        TransactionType? typeFilter = Enum.TryParse<TransactionType>(_formTypeFilter, out var parsedType) ? parsedType : null;
+
+        _isBusy = true;
+        try
+        {
+            if (_editingRuleId.HasValue)
+            {
+                var result = await CategoryRuleService.UpdateRuleAsync(_userId, new UpdateCategoryRuleRequest(
+                    _editingRuleId.Value,
+                    _formName,
+                    _formMatchField,
+                    _formMatchType,
+                    _formPattern,
+                    _formCategoryId,
+                    subId,
+                    typeFilter,
+                    _formMinAmount,
+                    _formMaxAmount,
+                    _formIsEnabled));
+
+                if (!result.IsSuccess)
+                {
+                    _modalError = result.ErrorMessage ?? "Failed to update rule.";
+                    return;
+                }
+            }
+            else
+            {
+                var result = await CategoryRuleService.CreateRuleAsync(_userId, new CreateCategoryRuleRequest(
+                    _formName,
+                    _formMatchField,
+                    _formMatchType,
+                    _formPattern,
+                    _formCategoryId,
+                    subId,
+                    typeFilter,
+                    _formMinAmount,
+                    _formMaxAmount,
+                    _formIsEnabled));
+
+                if (!result.IsSuccess)
+                {
+                    _modalError = result.ErrorMessage ?? "Failed to create rule.";
+                    return;
+                }
+            }
+
+            _showModal = false;
+            await LoadDataAsync();
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private async Task MoveRuleAsync(Guid ruleId, bool moveUp)
+    {
+        if (string.IsNullOrWhiteSpace(_userId))
+        {
+            return;
+        }
+
+        _isBusy = true;
+        try
+        {
+            var result = await CategoryRuleService.MoveRuleAsync(_userId, ruleId, moveUp);
+            if (!result.IsSuccess)
+            {
+                _errorMessage = result.ErrorMessage ?? "Failed to reorder rule.";
+                return;
+            }
+
+            await LoadDataAsync();
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private async Task ToggleRuleAsync(Guid ruleId, bool isEnabled)
+    {
+        if (string.IsNullOrWhiteSpace(_userId))
+        {
+            return;
+        }
+
+        _isBusy = true;
+        try
+        {
+            var result = await CategoryRuleService.ToggleRuleAsync(_userId, ruleId, isEnabled);
+            if (!result.IsSuccess)
+            {
+                _errorMessage = result.ErrorMessage ?? "Failed to update rule status.";
+                return;
+            }
+
+            await LoadDataAsync();
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private async Task DeleteRuleAsync(Guid ruleId)
+    {
+        if (string.IsNullOrWhiteSpace(_userId))
+        {
+            return;
+        }
+
+        _isBusy = true;
+        try
+        {
+            var result = await CategoryRuleService.DeleteRuleAsync(_userId, ruleId);
+            if (!result.IsSuccess)
+            {
+                _errorMessage = result.ErrorMessage ?? "Failed to delete rule.";
+                return;
+            }
+
+            await LoadDataAsync();
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private async Task ApplyToExistingAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_userId))
+        {
+            return;
+        }
+
+        _statusMessage = null;
+        _errorMessage = null;
+        _isBusy = true;
+        try
+        {
+            var result = await CategoryRuleService.ApplyRulesToExistingTransactionsAsync(_userId);
+            if (!result.IsSuccess)
+            {
+                _errorMessage = result.ErrorMessage ?? "Failed to apply rules.";
+                return;
+            }
+
+            _statusMessage = result.Value == 0
+                ? "No existing uncategorized or CASH transactions matched your active rules."
+                : $"Updated {result.Value} existing transaction(s) based on your category rules.";
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private void RunRuleTest()
+    {
+        _hasRunTest = true;
+        _testMatchResult = CategoryRuleEvaluator.Evaluate(
+            _rules,
+            new RuleMatchCandidate(_testDescription, _testRecipient, _testNotes, _testType, _testAmount));
+    }
+
+    private static string FormatMatchField(RuleMatchField field) => field switch
+    {
+        RuleMatchField.Description => "Description",
+        RuleMatchField.Recipient => "Recipient",
+        RuleMatchField.Notes => "Notes",
+        RuleMatchField.AnyText => "Any Text",
+        _ => field.ToString()
+    };
+
+    private static string FormatMatchType(RuleMatchType matchType) => matchType switch
+    {
+        RuleMatchType.Contains => "contains",
+        RuleMatchType.StartsWith => "starts with",
+        RuleMatchType.Equals => "equals",
+        RuleMatchType.Regex => "matches regex",
+        _ => matchType.ToString()
+    };
+}

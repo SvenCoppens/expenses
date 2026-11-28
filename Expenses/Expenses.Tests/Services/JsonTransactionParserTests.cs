@@ -188,4 +188,28 @@ public class JsonTransactionParserTests
         second.Amount.Should().Be(1250.00m);
         second.CategoryName.Should().Be("INCOME");
     }
+
+    [Fact]
+    public async Task ParseAsync_ExtractsRecipientFromCommonKeys()
+    {
+        // Arrange
+        const string json = """
+            [
+              {
+                "date": "2026-11-27",
+                "amount": 19.99,
+                "description": "Card payment",
+                "counterPartyName": "Spotify AB"
+              }
+            ]
+            """;
+
+        // Act
+        var result = await _parser.ParseAsync(json);
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Transactions.Should().ContainSingle();
+        result.Value.Transactions[0].Recipient.Should().Be("Spotify AB");
+    }
 }

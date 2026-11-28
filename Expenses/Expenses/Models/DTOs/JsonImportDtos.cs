@@ -10,7 +10,8 @@ public sealed record ParsedJsonTransaction(
     TransactionType Type,
     string? CategoryName = null,
     string? SubcategoryName = null,
-    string? Notes = null
+    string? Notes = null,
+    string? Recipient = null
 );
 
 public sealed record JsonParseResult(
@@ -23,7 +24,8 @@ public sealed record JsonStagedRow(
     ParsedJsonTransaction Transaction,
     bool IsDuplicate,
     string? DuplicateReason,
-    bool SelectedByDefault
+    bool SelectedByDefault,
+    string? MatchedRuleName = null
 );
 
 public sealed record JsonImportPreviewResult(

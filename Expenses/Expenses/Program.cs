@@ -10,6 +10,7 @@ using Expenses.Services.Categories;
 using Expenses.Services.Csv;
 using Expenses.Services.Dashboard;
 using Expenses.Services.Json;
+using Expenses.Services.Rules;
 using Expenses.Services.Transactions;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -88,6 +89,7 @@ builder.Services.AddSingleton<IEmailSender<ApplicationUser>, IdentityNoOpEmailSe
 
 // Application domain services
 builder.Services.AddScoped<ICategoryService, CategoryService>();
+builder.Services.AddScoped<ICategoryRuleService, CategoryRuleService>();
 builder.Services.AddScoped<ITransactionService, TransactionService>();
 builder.Services.AddScoped<IDashboardService, DashboardService>();
 builder.Services.AddSingleton<ICsvTransactionParser, CsvTransactionParser>();

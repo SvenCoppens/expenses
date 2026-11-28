@@ -17,9 +17,14 @@
 
 <div class="d-flex justify-content-between align-items-center mb-4">
     <h2>Categories</h2>
-    <button type="button" class="btn btn-primary" @onclick="OpenAddParentModal">
-        <span class="bi bi-plus-lg"></span> Add Parent Category
-    </button>
+    <div class="d-flex gap-2">
+        <a href="category-rules" class="btn btn-outline-secondary">
+            <span class="bi bi-funnel"></span> Manage Rules
+        </a>
+        <button type="button" class="btn btn-primary" @onclick="OpenAddParentModal">
+            <span class="bi bi-plus-lg"></span> Add Parent Category
+        </button>
+    </div>
 </div>
 
 @if (!string.IsNullOrEmpty(_errorMessage))

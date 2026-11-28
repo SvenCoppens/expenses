@@ -91,6 +91,7 @@ public sealed class JsonTransactionParser : IJsonTransactionParser
                 var subcategoryName = GetOptionalString(item, "subcategory", "subcategoryName");
                 var notes = GetOptionalString(item, "notes") ??
                             (!string.Equals(comment, description, StringComparison.Ordinal) ? comment : null);
+                var recipient = GetOptionalRecipient(item);
 
                 transactions.Add(new ParsedJsonTransaction(
                     ItemIndex: index,
@@ -100,7 +101,8 @@ public sealed class JsonTransactionParser : IJsonTransactionParser
                     Type: type,
                     CategoryName: categoryName,
                     SubcategoryName: subcategoryName,
-                    Notes: notes));
+                    Notes: notes,
+                    Recipient: recipient));
             }
 
             return Task.FromResult(Result<JsonParseResult>.Success(new JsonParseResult(transactions, warnings)));
@@ -210,6 +212,44 @@ public sealed class JsonTransactionParser : IJsonTransactionParser
 
         value = default;
         return false;
+    }
+
+    private static string? GetOptionalRecipient(JsonElement element)
+    {
+        var direct = GetOptionalString(
+            element,
+            "recipient",
+            "recipientName",
+            "counterParty",
+            "counterPartyName",
+            "counterparty",
+            "counterpartyName",
+            "merchant",
+            "merchantName",
+            "payee",
+            "beneficiary",
+            "creditorName",
+            "debtorName");
+
+        if (!string.IsNullOrWhiteSpace(direct))
+        {
+            return direct;
+        }
+
+        foreach (var objectKey in new[] { "counterParty", "counterparty", "recipient", "merchant" })
+        {
+            if (TryGetPropertyIgnoreCase(element, objectKey, out var nested) &&
+                nested.ValueKind == JsonValueKind.Object)
+            {
+                var nestedName = GetOptionalString(nested, "name", "displayName", "title");
+                if (!string.IsNullOrWhiteSpace(nestedName))
+                {
+                    return nestedName;
+                }
+            }
+        }
+
+        return null;
     }
 
     private static string? GetOptionalString(JsonElement element, params string[] propertyNames)

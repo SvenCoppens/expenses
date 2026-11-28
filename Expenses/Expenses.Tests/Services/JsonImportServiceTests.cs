@@ -190,4 +190,73 @@ public class JsonImportServiceTests : IClassFixture<SqliteTestDbFixture>
         rows[1].IsDuplicate.Should().BeTrue();  // ELEKTRABEL shared meaningful token
         rows[2].IsDuplicate.Should().BeFalse(); // Delhaize vs Carrefour Express should NOT match
     }
+
+    [Fact]
+    public async Task PreviewImportAsync_AppliesCategoryRulesByPriority_AndIgnoresCashWhenRequested()
+    {
+        // Arrange
+        var userId = "json-user-rules-" + Guid.NewGuid();
+        var foodCat = new Category { UserId = userId, Name = "Food", DisplayOrder = 1 };
+        var groceriesSub = new Category { UserId = userId, Name = "Groceries", ParentCategoryId = foodCat.Id, DisplayOrder = 1 };
+        var entertainmentCat = new Category { UserId = userId, Name = "Entertainment", DisplayOrder = 2 };
+
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.Users.Add(new ApplicationUser { Id = userId, UserName = userId, Email = $"{userId}@test.local" });
+            ctx.Categories.AddRange(foodCat, groceriesSub, entertainmentCat);
+            ctx.CategoryRules.AddRange(
+                new CategoryRule
+                {
+                    UserId = userId,
+                    Name = "Colruyt Rule",
+                    Priority = 1,
+                    IsEnabled = true,
+                    MatchField = RuleMatchField.Description,
+                    MatchType = RuleMatchType.Contains,
+                    Pattern = "COLRUYT",
+                    CategoryId = foodCat.Id,
+                    SubcategoryId = groceriesSub.Id
+                },
+                new CategoryRule
+                {
+                    UserId = userId,
+                    Name = "Spotify Recipient Rule",
+                    Priority = 2,
+                    IsEnabled = true,
+                    MatchField = RuleMatchField.Recipient,
+                    MatchType = RuleMatchType.Equals,
+                    Pattern = "Spotify AB",
+                    CategoryId = entertainmentCat.Id
+                });
+            await ctx.SaveChangesAsync();
+        }
+
+        const string json = """
+            [
+              { "date": "2026-11-27", "amount": 42.50, "description": "BCMC COLRUYT", "category": "CASH" },
+              { "date": "2026-11-27", "amount": 10.99, "description": "Monthly sub", "recipient": "Spotify AB", "category": "CASH" },
+              { "date": "2026-11-27", "amount": 5.00, "description": "Unknown Corner Shop", "category": "CASH" }
+            ]
+            """;
+
+        var service = CreateService();
+
+        // Act
+        var result = await service.PreviewImportAsync(userId, json, ignoreRawCategories: true);
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        var preview = result.Value!;
+        preview.CategoriesToCreate.Should().NotContain("CASH");
+
+        preview.Rows[0].Transaction.CategoryName.Should().Be("Food");
+        preview.Rows[0].Transaction.SubcategoryName.Should().Be("Groceries");
+        preview.Rows[0].MatchedRuleName.Should().Be("Colruyt Rule");
+
+        preview.Rows[1].Transaction.CategoryName.Should().Be("Entertainment");
+        preview.Rows[1].MatchedRuleName.Should().Be("Spotify Recipient Rule");
+
+        preview.Rows[2].Transaction.CategoryName.Should().BeNull();
+        preview.Rows[2].MatchedRuleName.Should().BeNull();
+    }
 }

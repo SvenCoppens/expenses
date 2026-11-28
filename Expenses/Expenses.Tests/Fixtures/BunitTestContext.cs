@@ -6,6 +6,7 @@ using Expenses.Services.Categories;
 using Expenses.Services.Csv;
 using Expenses.Services.Dashboard;
 using Expenses.Services.Json;
+using Expenses.Services.Rules;
 using Expenses.Services.Transactions;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
@@ -16,6 +17,7 @@ public abstract class BunitTestContext : TestContext
 {
     protected TestAuthorizationContext AuthContext { get; }
     protected ICategoryService MockCategoryService { get; }
+    protected ICategoryRuleService MockCategoryRuleService { get; }
     protected ITransactionService MockTransactionService { get; }
     protected ICsvImportService MockCsvImportService { get; }
     protected ICsvExportService MockCsvExportService { get; }
@@ -32,6 +34,7 @@ public abstract class BunitTestContext : TestContext
         AuthContext.SetClaims(new Claim(ClaimTypes.NameIdentifier, DefaultUserId));
 
         MockCategoryService = Substitute.For<ICategoryService>();
+        MockCategoryRuleService = Substitute.For<ICategoryRuleService>();
         MockTransactionService = Substitute.For<ITransactionService>();
         MockCsvImportService = Substitute.For<ICsvImportService>();
         MockCsvExportService = Substitute.For<ICsvExportService>();
@@ -40,6 +43,7 @@ public abstract class BunitTestContext : TestContext
         MockDatabaseBackupService = Substitute.For<IDatabaseBackupService>();
 
         Services.AddSingleton(MockCategoryService);
+        Services.AddSingleton(MockCategoryRuleService);
         Services.AddSingleton(MockTransactionService);
         Services.AddSingleton(MockCsvImportService);
         Services.AddSingleton(MockCsvExportService);

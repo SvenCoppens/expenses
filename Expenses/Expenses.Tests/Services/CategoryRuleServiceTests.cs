@@ -1,0 +1,165 @@
+using Expenses.Data;
+using Expenses.Models.DTOs;
+using Expenses.Models.Entities;
+using Expenses.Models.Enums;
+using Expenses.Services.Rules;
+using Expenses.Tests.Fixtures;
+using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Expenses.Tests.Services;
+
+public class CategoryRuleServiceTests : IClassFixture<SqliteTestDbFixture>
+{
+    private readonly SqliteTestDbFixture _fixture;
+
+    public CategoryRuleServiceTests(SqliteTestDbFixture fixture)
+    {
+        _fixture = fixture;
+    }
+
+    private CategoryRuleService CreateService() =>
+        new(_fixture.Factory, NullLogger<CategoryRuleService>.Instance);
+
+    [Fact]
+    public async Task CreateAndMoveRules_MaintainsPriorityOrder_AndEvaluatesHighestImportanceFirst()
+    {
+        // Arrange
+        var userId = "rule-user-" + Guid.NewGuid();
+        var foodCat = new Category { UserId = userId, Name = "Food", DisplayOrder = 1 };
+        var groceriesSub = new Category { UserId = userId, Name = "Groceries", ParentCategoryId = foodCat.Id, DisplayOrder = 1 };
+        var transportCat = new Category { UserId = userId, Name = "Transport", DisplayOrder = 2 };
+
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.Users.Add(new ApplicationUser { Id = userId, UserName = userId, Email = $"{userId}@test.local" });
+            ctx.Categories.AddRange(foodCat, groceriesSub, transportCat);
+            await ctx.SaveChangesAsync();
+        }
+
+        var service = CreateService();
+
+        var r1 = await service.CreateRuleAsync(userId, new CreateCategoryRuleRequest(
+            "Generic Bancontact",
+            RuleMatchField.Description,
+            RuleMatchType.Contains,
+            "BCMC",
+            transportCat.Id));
+
+        var r2 = await service.CreateRuleAsync(userId, new CreateCategoryRuleRequest(
+            "Colruyt Groceries",
+            RuleMatchField.Recipient,
+            RuleMatchType.Contains,
+            "Colruyt",
+            foodCat.Id,
+            groceriesSub.Id));
+
+        r1.IsSuccess.Should().BeTrue();
+        r2.IsSuccess.Should().BeTrue();
+        r1.Value!.Priority.Should().Be(1);
+        r2.Value!.Priority.Should().Be(2);
+
+        // Act: Move Colruyt rule up to #1 importance
+        var moveResult = await service.MoveRuleAsync(userId, r2.Value.Id, moveUp: true);
+        moveResult.IsSuccess.Should().BeTrue();
+
+        var rulesResult = await service.GetRulesAsync(userId);
+        rulesResult.IsSuccess.Should().BeTrue();
+        var rules = rulesResult.Value!;
+        rules[0].Id.Should().Be(r2.Value.Id);
+        rules[0].Priority.Should().Be(1);
+        rules[1].Id.Should().Be(r1.Value.Id);
+        rules[1].Priority.Should().Be(2);
+
+        // Evaluate candidate matching both rules -> Colruyt (#1) must win
+        var match = CategoryRuleEvaluator.Evaluate(
+            rules,
+            new RuleMatchCandidate("BCMC payment", "Colruyt Group", null, TransactionType.Expense, 42.50m));
+
+        match.Should().NotBeNull();
+        match!.RuleName.Should().Be("Colruyt Groceries");
+        match.CategoryName.Should().Be("Food");
+        match.SubcategoryName.Should().Be("Groceries");
+    }
+
+    [Fact]
+    public async Task ApplyRulesToExistingTransactionsAsync_UpdatesUncategorizedAndCashOnly()
+    {
+        // Arrange
+        var userId = "rule-apply-" + Guid.NewGuid();
+        var cashCat = new Category { UserId = userId, Name = "CASH", DisplayOrder = 1 };
+        var foodCat = new Category { UserId = userId, Name = "Food", DisplayOrder = 2 };
+        var salaryCat = new Category { UserId = userId, Name = "Salary", DisplayOrder = 3 };
+
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.Users.Add(new ApplicationUser { Id = userId, UserName = userId, Email = $"{userId}@test.local" });
+            ctx.Categories.AddRange(cashCat, foodCat, salaryCat);
+            ctx.Transactions.AddRange(
+                new Transaction
+                {
+                    UserId = userId,
+                    Date = new DateOnly(2026, 11, 20),
+                    Amount = 50m,
+                    Description = "DELHAIZE BRUSSELS",
+                    Type = TransactionType.Expense,
+                    CategoryId = cashCat.Id
+                },
+                new Transaction
+                {
+                    UserId = userId,
+                    Date = new DateOnly(2026, 11, 21),
+                    Amount = 2500m,
+                    Description = "Monthly Salary",
+                    Type = TransactionType.Income,
+                    CategoryId = null
+                },
+                new Transaction
+                {
+                    UserId = userId,
+                    Date = new DateOnly(2026, 11, 22),
+                    Amount = 15m,
+                    Description = "DELHAIZE SNACK",
+                    Type = TransactionType.Expense,
+                    CategoryId = salaryCat.Id // Already assigned to non-CASH category -> must NOT be overwritten
+                });
+            await ctx.SaveChangesAsync();
+        }
+
+        var service = CreateService();
+        await service.CreateRuleAsync(userId, new CreateCategoryRuleRequest(
+            "Delhaize",
+            RuleMatchField.Description,
+            RuleMatchType.StartsWith,
+            "DELHAIZE",
+            foodCat.Id));
+
+        await service.CreateRuleAsync(userId, new CreateCategoryRuleRequest(
+            "Salary",
+            RuleMatchField.Description,
+            RuleMatchType.Contains,
+            "Salary",
+            salaryCat.Id,
+            TransactionTypeFilter: TransactionType.Income));
+
+        // Act
+        var applyResult = await service.ApplyRulesToExistingTransactionsAsync(userId);
+
+        // Assert
+        applyResult.IsSuccess.Should().BeTrue();
+        applyResult.Value.Should().Be(2);
+
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            var txs = await ctx.Transactions
+                .Where(t => t.UserId == userId)
+                .OrderBy(t => t.Date)
+                .ToListAsync();
+
+            txs[0].CategoryId.Should().Be(foodCat.Id);
+            txs[1].CategoryId.Should().Be(salaryCat.Id);
+            txs[2].CategoryId.Should().Be(salaryCat.Id);
+        }
+    }
+}

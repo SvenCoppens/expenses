@@ -46,7 +46,7 @@ public class JsonImportModalTests : BunitTestContext
             SelectedByDefault: false);
 
         MockJsonImportService
-            .PreviewImportAsync(DefaultUserId, Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .PreviewImportAsync(DefaultUserId, Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
             .Returns(Result<JsonImportPreviewResult>.Success(new JsonImportPreviewResult(
                 [stagedNew, stagedDup],
                 ["Food"],
@@ -87,7 +87,7 @@ public class JsonImportModalTests : BunitTestContext
     {
         // Arrange
         MockJsonImportService
-            .PreviewImportAsync(DefaultUserId, Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .PreviewImportAsync(DefaultUserId, Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
             .Returns(Result<JsonImportPreviewResult>.Failure("Invalid JSON syntax", "INVALID_JSON"));
 
         var cut = RenderComponent<JsonImportModal>(p => p

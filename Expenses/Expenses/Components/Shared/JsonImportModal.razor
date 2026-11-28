@@ -45,6 +45,17 @@
                             </div>
                         </div>
 
+                        <div class="form-check mb-2">
+                            <input id="ignore-raw-categories"
+                                   class="form-check-input"
+                                   type="checkbox"
+                                   disabled="@_isBusy"
+                                   @bind="_ignoreRawCategories" />
+                            <label class="form-check-label" for="ignore-raw-categories">
+                                Ignore source JSON categories (e.g. <code>CASH</code>) and assign via <a href="category-rules">Category Rules</a>
+                            </label>
+                        </div>
+
                         @if (_isBusy)
                         {
                             <div class="d-flex align-items-center gap-2 text-primary mt-3">
@@ -165,6 +176,10 @@
                                                         {
                                                             <span class="badge bg-info text-dark ms-1">New</span>
                                                         }
+                                                        @if (!string.IsNullOrWhiteSpace(row.MatchedRuleName))
+                                                        {
+                                                            <span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-1" title="Matched rule: @row.MatchedRuleName">Rule: @row.MatchedRuleName</span>
+                                                        }
                                                     }
                                                     else
                                                     {
@@ -233,6 +248,7 @@
     private bool _isBusy;
     private string? _errorMessage;
     private string _jsonPayload = string.Empty;
+    private bool _ignoreRawCategories = true;
     private JsonImportPreviewResult? _preview;
     private HashSet<Guid> _selectedStagingIds = [];
     private HashSet<string> _newCategorySet = new(StringComparer.OrdinalIgnoreCase);
@@ -260,6 +276,7 @@
     private void ResetAll()
     {
         _jsonPayload = string.Empty;
+        _ignoreRawCategories = true;
         ResetPreview();
     }
 
@@ -332,7 +349,7 @@
         _isBusy = true;
         try
         {
-            var result = await JsonImportService.PreviewImportAsync(UserId, _jsonPayload);
+            var result = await JsonImportService.PreviewImportAsync(UserId, _jsonPayload, _ignoreRawCategories);
             if (!result.IsSuccess || result.Value is null)
             {
                 _errorMessage = result.ErrorMessage ?? "Failed to parse JSON payload.";
