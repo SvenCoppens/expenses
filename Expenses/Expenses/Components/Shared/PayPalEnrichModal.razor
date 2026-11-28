@@ -1,0 +1,403 @@
+@using System.Globalization
+@using System.Text
+@using Microsoft.AspNetCore.Components.Forms
+@using Expenses.Models.DTOs
+@using Expenses.Services.PayPal
+
+@inject IPayPalEnrichmentService PayPalEnrichmentService
+
+@if (_isOpen)
+{
+    <div class="modal fade show d-block paypal-enrich-modal" tabindex="-1" role="dialog" style="background-color: rgba(0,0,0,0.5);">
+        <div class="modal-dialog modal-xl modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Enrich PayPal Transactions</h5>
+                    <button type="button" class="btn-close" aria-label="Close" disabled="@_isBusy" @onclick="Hide"></button>
+                </div>
+                <div class="modal-body">
+                    @if (!string.IsNullOrEmpty(_errorMessage))
+                    {
+                        <div class="alert alert-danger" role="alert">
+                            @_errorMessage
+                        </div>
+                    }
+
+                    @if (_preview is null)
+                    {
+                        <p class="text-muted small">
+                            Upload or paste your PayPal Activity export (CSV or JSON). Matched bank transactions containing <code>PayPal</code>
+                            (same amount within ±3 days) will be updated with the real merchant name and auto-categorized using your
+                            <a href="category-rules">Category Rules</a>.
+                        </p>
+
+                        <div class="mb-3">
+                            <label for="paypal-file-input" class="form-label fw-semibold">Upload PayPal Export (.csv or .json)</label>
+                            <InputFile id="paypal-file-input" class="form-control" accept=".csv,.json,text/csv,application/json" OnChange="HandleFileSelectedAsync" disabled="@_isBusy" />
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="paypal-payload-input" class="form-label fw-semibold">Or Paste PayPal CSV / JSON</label>
+                            <textarea id="paypal-payload-input"
+                                      class="form-control font-monospace"
+                                      rows="7"
+                                      placeholder='Date,Name,Type,Status,Gross&#10;27/11/2026,"Spotify AB",Subscription Payment,Completed,-10.99'
+                                      disabled="@_isBusy"
+                                      @bind="_payload"
+                                      @bind:event="oninput"></textarea>
+                        </div>
+
+                        <div class="form-check mb-2">
+                            <input id="only-uncategorized-cash"
+                                   class="form-check-input"
+                                   type="checkbox"
+                                   disabled="@_isBusy"
+                                   @bind="_onlyRecategorizeUncategorizedOrCash" />
+                            <label class="form-check-label" for="only-uncategorized-cash">
+                                Only overwrite categories on Uncategorized, <code>CASH</code>, or <code>Needs Review</code> transactions
+                            </label>
+                        </div>
+
+                        @if (_isBusy)
+                        {
+                            <div class="d-flex align-items-center gap-2 text-primary mt-3">
+                                <div class="spinner-border spinner-border-sm" role="status"></div>
+                                <span>Matching PayPal records against your transactions...</span>
+                            </div>
+                        }
+                    }
+                    else
+                    {
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                            <div class="d-flex flex-wrap gap-2 align-items-center">
+                                <span class="badge bg-secondary">@_preview.TotalPayPalRecordsParsed PayPal records parsed</span>
+                                <span class="badge bg-primary">@_preview.MatchedRows.Count matched</span>
+                                <span class="badge bg-success">@_selectedIds.Count selected</span>
+                                @if (_preview.UnmatchedPayPalRecordsCount > 0)
+                                {
+                                    <span class="badge bg-light text-dark border">@_preview.UnmatchedPayPalRecordsCount unmatched</span>
+                                }
+                            </div>
+                            <button type="button" class="btn btn-outline-secondary btn-sm" disabled="@_isBusy" @onclick="ResetPreview">
+                                Change File / Paste
+                            </button>
+                        </div>
+
+                        @if (_preview.Warnings.Count > 0)
+                        {
+                            <div class="alert alert-warning py-2 small">
+                                <strong>Parser notices:</strong> @string.Join(" | ", _preview.Warnings.Take(5))
+                                @if (_preview.Warnings.Count > 5)
+                                {
+                                    <span> (+@(_preview.Warnings.Count - 5) more)</span>
+                                }
+                            </div>
+                        }
+
+                        @if (_preview.MatchedRows.Count == 0)
+                        {
+                            <div class="alert alert-info mb-0">
+                                No matching PayPal transactions were found within ±3 days and exact amount.
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="table-responsive" style="max-height: 55vh;">
+                                <table class="table table-sm table-hover align-middle">
+                                    <thead class="table-light sticky-top">
+                                        <tr>
+                                            <th style="width: 40px;">
+                                                <input type="checkbox"
+                                                       class="form-check-input"
+                                                       aria-label="Select all matched rows"
+                                                       checked="@AllSelected"
+                                                       disabled="@_isBusy"
+                                                       @onchange="ToggleSelectAll" />
+                                            </th>
+                                            <th>Date</th>
+                                            <th>Current Description → Enriched</th>
+                                            <th>Category</th>
+                                            <th class="text-end">Amount</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var row in _preview.MatchedRows)
+                                        {
+                                            var isSelected = _selectedIds.Contains(row.TransactionId);
+                                            <tr @key="row.TransactionId">
+                                                <td>
+                                                    <input type="checkbox"
+                                                           class="form-check-input"
+                                                           checked="@isSelected"
+                                                           disabled="@_isBusy"
+                                                           @onchange="e => ToggleRow(row.TransactionId, (bool)(e.Value ?? false))" />
+                                                </td>
+                                                <td class="text-nowrap">
+                                                    <div>@row.TransactionDate.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)</div>
+                                                    @if (row.PayPalDate != row.TransactionDate)
+                                                    {
+                                                        <small class="text-muted">PP: @row.PayPalDate.ToString("dd/MM", CultureInfo.InvariantCulture)</small>
+                                                    }
+                                                </td>
+                                                <td>
+                                                    <div class="small text-muted text-decoration-line-through">@row.CurrentDescription</div>
+                                                    <div class="fw-semibold">@row.ProposedDescription</div>
+                                                    @if (!string.IsNullOrWhiteSpace(row.ProposedNotes))
+                                                    {
+                                                        <small class="text-muted d-block">@row.ProposedNotes</small>
+                                                    }
+                                                </td>
+                                                <td>
+                                                    @if (!string.IsNullOrWhiteSpace(row.ProposedCategoryName))
+                                                    {
+                                                        <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle">
+                                                            @row.ProposedCategoryName@(string.IsNullOrWhiteSpace(row.ProposedSubcategoryName) ? "" : $" / {row.ProposedSubcategoryName}")
+                                                        </span>
+                                                        @if (!string.IsNullOrWhiteSpace(row.MatchedRuleName))
+                                                        {
+                                                            <span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-1">Rule: @row.MatchedRuleName</span>
+                                                        }
+                                                    }
+                                                    else if (!string.IsNullOrWhiteSpace(row.CurrentCategoryName))
+                                                    {
+                                                        <span class="text-muted small">@row.CurrentCategoryName (unchanged)</span>
+                                                    }
+                                                    else
+                                                    {
+                                                        <span class="text-muted small">Uncategorized</span>
+                                                    }
+                                                </td>
+                                                <td class="text-end text-nowrap fw-semibold">
+                                                    @row.Amount.ToString("N2", CultureInfo.InvariantCulture) €
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+                    }
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" disabled="@_isBusy" @onclick="Hide">Cancel</button>
+                    @if (_preview is null)
+                    {
+                        <button type="button" class="btn btn-primary" disabled="@(_isBusy || string.IsNullOrWhiteSpace(_payload))" @onclick="HandlePreviewAsync">
+                            Preview Matches
+                        </button>
+                    }
+                    else
+                    {
+                        <button type="button" class="btn btn-primary" disabled="@(_isBusy || _selectedIds.Count == 0)" @onclick="HandleApplyAsync">
+                            Apply to @_selectedIds.Count Transaction(s)
+                        </button>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private const long MaxFileSizeBytes = 5 * 1024 * 1024;
+
+    [Parameter]
+    public string? UserId { get; set; }
+
+    [Parameter]
+    public EventCallback<PayPalEnrichApplyResult> OnEnrichmentCompleted { get; set; }
+
+    private bool _isOpen;
+    private bool _isBusy;
+    private string? _errorMessage;
+    private string _payload = string.Empty;
+    private bool _onlyRecategorizeUncategorizedOrCash = true;
+    private PayPalEnrichPreviewResult? _preview;
+    private HashSet<Guid> _selectedIds = [];
+
+    private bool AllSelected =>
+        _preview is not null &&
+        _preview.MatchedRows.Count > 0 &&
+        _selectedIds.Count == _preview.MatchedRows.Count;
+
+    public void Show()
+    {
+        ResetAll();
+        _isOpen = true;
+        StateHasChanged();
+    }
+
+    public void Hide()
+    {
+        if (_isBusy)
+        {
+            return;
+        }
+
+        _isOpen = false;
+        ResetAll();
+        StateHasChanged();
+    }
+
+    private void ResetAll()
+    {
+        _payload = string.Empty;
+        _onlyRecategorizeUncategorizedOrCash = true;
+        ResetPreview();
+    }
+
+    private void ResetPreview()
+    {
+        _errorMessage = null;
+        _preview = null;
+        _selectedIds.Clear();
+    }
+
+    private async Task HandleFileSelectedAsync(InputFileChangeEventArgs e)
+    {
+        _errorMessage = null;
+        var file = e.File;
+        if (file is null)
+        {
+            return;
+        }
+
+        var ext = Path.GetExtension(file.Name);
+        if (!string.Equals(ext, ".csv", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(ext, ".json", StringComparison.OrdinalIgnoreCase))
+        {
+            _errorMessage = "Please upload a valid .csv or .json PayPal export file.";
+            return;
+        }
+
+        if (file.Size > MaxFileSizeBytes)
+        {
+            _errorMessage = "File size exceeds the 5 MB limit.";
+            return;
+        }
+
+        _isBusy = true;
+        try
+        {
+            await using var stream = file.OpenReadStream(MaxFileSizeBytes);
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            _payload = await reader.ReadToEndAsync();
+        }
+        catch (Exception)
+        {
+            _errorMessage = "Could not read the selected file.";
+            return;
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+
+        await HandlePreviewAsync();
+    }
+
+    private async Task HandlePreviewAsync()
+    {
+        _errorMessage = null;
+
+        if (string.IsNullOrWhiteSpace(UserId))
+        {
+            _errorMessage = "You must be signed in to enrich transactions.";
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_payload))
+        {
+            _errorMessage = "Please upload a PayPal export file or paste its contents.";
+            return;
+        }
+
+        _isBusy = true;
+        try
+        {
+            var result = await PayPalEnrichmentService.PreviewEnrichmentAsync(
+                UserId,
+                _payload,
+                _onlyRecategorizeUncategorizedOrCash);
+
+            if (!result.IsSuccess || result.Value is null)
+            {
+                _errorMessage = result.ErrorMessage ?? "Failed to parse PayPal export.";
+                return;
+            }
+
+            _preview = result.Value;
+            _selectedIds = _preview.MatchedRows
+                .Where(r => r.SelectedByDefault)
+                .Select(r => r.TransactionId)
+                .ToHashSet();
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private async Task HandleApplyAsync()
+    {
+        if (string.IsNullOrWhiteSpace(UserId) || _preview is null || _selectedIds.Count == 0)
+        {
+            return;
+        }
+
+        _errorMessage = null;
+        _isBusy = true;
+        try
+        {
+            var items = _preview.MatchedRows
+                .Where(r => _selectedIds.Contains(r.TransactionId))
+                .Select(r => new PayPalEnrichApplyItem(
+                    r.TransactionId,
+                    r.ProposedDescription,
+                    r.ProposedNotes,
+                    r.ProposedCategoryId,
+                    r.ProposedSubcategoryId))
+                .ToList();
+
+            var result = await PayPalEnrichmentService.ApplyEnrichmentAsync(UserId, items);
+            if (!result.IsSuccess || result.Value is null)
+            {
+                _errorMessage = result.ErrorMessage ?? "Failed to apply PayPal enrichment.";
+                return;
+            }
+
+            _isOpen = false;
+            ResetAll();
+            await OnEnrichmentCompleted.InvokeAsync(result.Value);
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private void ToggleRow(Guid id, bool selected)
+    {
+        if (selected)
+        {
+            _selectedIds.Add(id);
+        }
+        else
+        {
+            _selectedIds.Remove(id);
+        }
+    }
+
+    private void ToggleSelectAll(ChangeEventArgs e)
+    {
+        if (_preview is null)
+        {
+            return;
+        }
+
+        var selectAll = (bool)(e.Value ?? false);
+        _selectedIds = selectAll
+            ? _preview.MatchedRows.Select(r => r.TransactionId).ToHashSet()
+            : [];
+    }
+}

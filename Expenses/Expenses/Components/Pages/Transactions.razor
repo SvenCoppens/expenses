@@ -130,6 +130,9 @@
         <button type="button" class="btn btn-outline-primary" @onclick="OpenJsonImportModal">
             <span class="bi bi-braces"></span> Import JSON
         </button>
+        <button type="button" class="btn btn-outline-secondary" @onclick="OpenPayPalEnrichModal">
+            <span class="bi bi-paypal"></span> Enrich PayPal
+        </button>
         @if (_selectedIds.Count > 0)
         {
             <button type="button" class="btn btn-danger" @onclick="ConfirmBulkDelete">
@@ -272,6 +275,7 @@ else
 <AddTransactionModal @ref="_addModal" Categories="_categories" OnTransactionCreated="HandleTransactionCreatedAsync" />
 <CsvImportModal @ref="_csvImportModal" UserId="@_userId" OnImportCompleted="HandleCsvImportCompletedAsync" />
 <JsonImportModal @ref="_jsonImportModal" UserId="@_userId" OnImportCompleted="HandleJsonImportCompletedAsync" />
+<PayPalEnrichModal @ref="_payPalEnrichModal" UserId="@_userId" OnEnrichmentCompleted="HandlePayPalEnrichmentCompletedAsync" />
 <ConfirmDialog @ref="_confirmSingleDialog" OnConfirmed="HandleSingleDeleteConfirmedAsync" OnCancel="HandleSingleDeleteCanceled" />
 <ConfirmDialog @ref="_confirmBulkDialog" OnConfirmed="HandleBulkDeleteConfirmedAsync" />
 
@@ -306,6 +310,7 @@ else
     private AddTransactionModal? _addModal;
     private CsvImportModal? _csvImportModal;
     private JsonImportModal? _jsonImportModal;
+    private PayPalEnrichModal? _payPalEnrichModal;
     private ConfirmDialog? _confirmSingleDialog;
     private ConfirmDialog? _confirmBulkDialog;
     private Guid? _singleTransactionToDeleteId;
@@ -732,6 +737,19 @@ else
     {
         _successMessage = null;
         _jsonImportModal?.Show();
+    }
+
+    private void OpenPayPalEnrichModal()
+    {
+        _successMessage = null;
+        _payPalEnrichModal?.Show();
+    }
+
+    private async Task HandlePayPalEnrichmentCompletedAsync(PayPalEnrichApplyResult result)
+    {
+        await LoadTransactionsAsync();
+        _successMessage = $"Enriched {result.EnrichedCount} PayPal transaction(s)" +
+                          (result.CategorizedCount > 0 ? $" and auto-categorized {result.CategorizedCount}." : ".");
     }
 
     private async Task HandleJsonImportCompletedAsync(JsonImportResult result)

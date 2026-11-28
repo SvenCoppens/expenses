@@ -13,6 +13,7 @@ using Expenses.Models.Enums;
 using Expenses.Services.Categories;
 using Expenses.Services.Csv;
 using Expenses.Services.Json;
+using Expenses.Services.PayPal;
 using Expenses.Services.Transactions;
 using Expenses.Tests.Fixtures;
 using FluentAssertions;
@@ -53,10 +54,16 @@ public sealed class ExpenseTrackerUiIntegrationTests : TestContext, IClassFixtur
             new JsonTransactionParser(),
             NullLogger<JsonImportService>.Instance);
 
+        var realPayPalEnrichmentService = new PayPalEnrichmentService(
+            _fixture.Factory,
+            new PayPalActivityParser(),
+            NullLogger<PayPalEnrichmentService>.Instance);
+
         Services.AddSingleton<ICategoryService>(_realCategoryService);
         Services.AddSingleton<ITransactionService>(_realTransactionService);
         Services.AddSingleton<ICsvImportService>(realCsvImportService);
         Services.AddSingleton<IJsonImportService>(realJsonImportService);
+        Services.AddSingleton<IPayPalEnrichmentService>(realPayPalEnrichmentService);
 
         _authContext = this.AddTestAuthorization();
         _authContext.SetAuthorized("testuser@example.com");

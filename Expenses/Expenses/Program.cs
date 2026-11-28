@@ -10,6 +10,7 @@ using Expenses.Services.Categories;
 using Expenses.Services.Csv;
 using Expenses.Services.Dashboard;
 using Expenses.Services.Json;
+using Expenses.Services.PayPal;
 using Expenses.Services.Rules;
 using Expenses.Services.Transactions;
 
@@ -98,6 +99,8 @@ builder.Services.AddScoped<ICsvExportService, CsvExportService>();
 builder.Services.AddScoped<IDatabaseBackupService, DatabaseBackupService>();
 builder.Services.AddSingleton<IJsonTransactionParser, JsonTransactionParser>();
 builder.Services.AddScoped<IJsonImportService, JsonImportService>();
+builder.Services.AddSingleton<IPayPalActivityParser, PayPalActivityParser>();
+builder.Services.AddScoped<IPayPalEnrichmentService, PayPalEnrichmentService>();
 
 var app = builder.Build();
 
