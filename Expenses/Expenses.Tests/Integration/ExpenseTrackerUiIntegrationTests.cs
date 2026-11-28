@@ -15,6 +15,7 @@ using Expenses.Services.Csv;
 using Expenses.Services.Json;
 using Expenses.Services.PayPal;
 using Expenses.Services.Transactions;
+using Expenses.Services.Visa;
 using Expenses.Tests.Fixtures;
 using FluentAssertions;
 using Microsoft.AspNetCore.Authorization;
@@ -59,11 +60,17 @@ public sealed class ExpenseTrackerUiIntegrationTests : TestContext, IClassFixtur
             new PayPalActivityParser(),
             NullLogger<PayPalEnrichmentService>.Instance);
 
+        var realVisaEnrichmentService = new VisaEnrichmentService(
+            _fixture.Factory,
+            new VisaStatementParser(),
+            NullLogger<VisaEnrichmentService>.Instance);
+
         Services.AddSingleton<ICategoryService>(_realCategoryService);
         Services.AddSingleton<ITransactionService>(_realTransactionService);
         Services.AddSingleton<ICsvImportService>(realCsvImportService);
         Services.AddSingleton<IJsonImportService>(realJsonImportService);
         Services.AddSingleton<IPayPalEnrichmentService>(realPayPalEnrichmentService);
+        Services.AddSingleton<IVisaEnrichmentService>(realVisaEnrichmentService);
 
         _authContext = this.AddTestAuthorization();
         _authContext.SetAuthorized("testuser@example.com");

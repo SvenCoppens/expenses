@@ -133,6 +133,9 @@
         <button type="button" class="btn btn-outline-secondary" @onclick="OpenPayPalEnrichModal">
             <span class="bi bi-paypal"></span> Enrich PayPal
         </button>
+        <button type="button" class="btn btn-outline-secondary" @onclick="OpenVisaEnrichModal">
+            <span class="bi bi-credit-card"></span> Enrich Visa
+        </button>
         @if (_selectedIds.Count > 0)
         {
             <button type="button" class="btn btn-danger" @onclick="ConfirmBulkDelete">
@@ -276,6 +279,7 @@ else
 <CsvImportModal @ref="_csvImportModal" UserId="@_userId" OnImportCompleted="HandleCsvImportCompletedAsync" />
 <JsonImportModal @ref="_jsonImportModal" UserId="@_userId" OnImportCompleted="HandleJsonImportCompletedAsync" />
 <PayPalEnrichModal @ref="_payPalEnrichModal" UserId="@_userId" OnEnrichmentCompleted="HandlePayPalEnrichmentCompletedAsync" />
+<VisaEnrichModal @ref="_visaEnrichModal" UserId="@_userId" OnEnrichmentCompleted="HandleVisaEnrichmentCompletedAsync" />
 <ConfirmDialog @ref="_confirmSingleDialog" OnConfirmed="HandleSingleDeleteConfirmedAsync" OnCancel="HandleSingleDeleteCanceled" />
 <ConfirmDialog @ref="_confirmBulkDialog" OnConfirmed="HandleBulkDeleteConfirmedAsync" />
 
@@ -311,6 +315,7 @@ else
     private CsvImportModal? _csvImportModal;
     private JsonImportModal? _jsonImportModal;
     private PayPalEnrichModal? _payPalEnrichModal;
+    private VisaEnrichModal? _visaEnrichModal;
     private ConfirmDialog? _confirmSingleDialog;
     private ConfirmDialog? _confirmBulkDialog;
     private Guid? _singleTransactionToDeleteId;
@@ -750,6 +755,31 @@ else
         await LoadTransactionsAsync();
         _successMessage = $"Enriched {result.EnrichedCount} PayPal transaction(s)" +
                           (result.CategorizedCount > 0 ? $" and auto-categorized {result.CategorizedCount}." : ".");
+    }
+
+    private void OpenVisaEnrichModal()
+    {
+        _successMessage = null;
+        _visaEnrichModal?.Show();
+    }
+
+    private async Task HandleVisaEnrichmentCompletedAsync(VisaEnrichApplyResult result)
+    {
+        await LoadTransactionsAsync();
+        var parts = new List<string>();
+        if (result.ImportedCount > 0)
+        {
+            parts.Add($"Imported {result.ImportedCount} Visa transaction(s)");
+        }
+        if (result.CategorizedCount > 0)
+        {
+            parts.Add($"auto-categorized {result.CategorizedCount}");
+        }
+        if (result.ConvertedSettlementsCount > 0)
+        {
+            parts.Add($"marked {result.ConvertedSettlementsCount} monthly bank payment(s) as Transfer");
+        }
+        _successMessage = parts.Count > 0 ? string.Join(", ", parts) + "." : "Visa statement processed.";
     }
 
     private async Task HandleJsonImportCompletedAsync(JsonImportResult result)

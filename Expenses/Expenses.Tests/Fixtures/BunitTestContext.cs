@@ -9,6 +9,7 @@ using Expenses.Services.Json;
 using Expenses.Services.PayPal;
 using Expenses.Services.Rules;
 using Expenses.Services.Transactions;
+using Expenses.Services.Visa;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 
@@ -24,6 +25,7 @@ public abstract class BunitTestContext : TestContext
     protected ICsvExportService MockCsvExportService { get; }
     protected IJsonImportService MockJsonImportService { get; }
     protected IPayPalEnrichmentService MockPayPalEnrichmentService { get; }
+    protected IVisaEnrichmentService MockVisaEnrichmentService { get; }
     protected IDashboardService MockDashboardService { get; }
     protected IDatabaseBackupService MockDatabaseBackupService { get; }
 
@@ -42,6 +44,7 @@ public abstract class BunitTestContext : TestContext
         MockCsvExportService = Substitute.For<ICsvExportService>();
         MockJsonImportService = Substitute.For<IJsonImportService>();
         MockPayPalEnrichmentService = Substitute.For<IPayPalEnrichmentService>();
+        MockVisaEnrichmentService = Substitute.For<IVisaEnrichmentService>();
         MockDashboardService = Substitute.For<IDashboardService>();
         MockDatabaseBackupService = Substitute.For<IDatabaseBackupService>();
 
@@ -52,6 +55,7 @@ public abstract class BunitTestContext : TestContext
         Services.AddSingleton(MockCsvExportService);
         Services.AddSingleton(MockJsonImportService);
         Services.AddSingleton(MockPayPalEnrichmentService);
+        Services.AddSingleton(MockVisaEnrichmentService);
         Services.AddSingleton(MockDashboardService);
         Services.AddSingleton(MockDatabaseBackupService);
 

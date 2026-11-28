@@ -1,0 +1,530 @@
+@using System.Globalization
+@using System.Text
+@using Microsoft.AspNetCore.Components.Forms
+@using Expenses.Models.DTOs
+@using Expenses.Models.Enums
+@using Expenses.Services.Visa
+
+@inject IVisaEnrichmentService VisaEnrichmentService
+
+@if (_isOpen)
+{
+    <div class="modal fade show d-block visa-enrich-modal" tabindex="-1" role="dialog" style="background-color: rgba(0,0,0,0.5);">
+        <div class="modal-dialog modal-xl modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Enrich Visa Statement</h5>
+                    <button type="button" class="btn-close" aria-label="Close" disabled="@_isBusy" @onclick="Hide"></button>
+                </div>
+                <div class="modal-body">
+                    @if (!string.IsNullOrEmpty(_errorMessage))
+                    {
+                        <div class="alert alert-danger" role="alert">
+                            @_errorMessage
+                        </div>
+                    }
+
+                    @if (_preview is null)
+                    {
+                        <p class="text-muted small">
+                            Upload or paste your Visa monthly statement JSON. Itemized Visa purchases will be imported and auto-categorized
+                            using your <a href="category-rules">Category Rules</a>, and your matching monthly bank Visa payment(s) will be
+                            marked as <code>Transfer</code> to prevent double-counting.
+                        </p>
+
+                        <div class="mb-3">
+                            <label for="visa-file-input" class="form-label fw-semibold">Upload Visa JSON File</label>
+                            <InputFile id="visa-file-input" class="form-control" accept=".json,application/json" OnChange="HandleFileSelectedAsync" disabled="@_isBusy" />
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="visa-payload-input" class="form-label fw-semibold">Or Paste Visa JSON</label>
+                            <textarea id="visa-payload-input"
+                                      class="form-control font-monospace"
+                                      rows="8"
+                                      placeholder='{ "data": [ { "month": "11", "year": "2026", "expends": 565.92, "transactions": [ ... ] } ] }'
+                                      disabled="@_isBusy"
+                                      @bind="_payload"
+                                      @bind:event="oninput"></textarea>
+                        </div>
+
+                        @if (_isBusy)
+                        {
+                            <div class="d-flex align-items-center gap-2 text-primary mt-3">
+                                <div class="spinner-border spinner-border-sm" role="status"></div>
+                                <span>Parsing Visa statement and matching monthly payments...</span>
+                            </div>
+                        }
+                    }
+                    else
+                    {
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                            <div class="d-flex flex-wrap gap-2 align-items-center">
+                                <span class="badge bg-secondary">@_preview.Months.Count month(s)</span>
+                                <span class="badge bg-primary">@_preview.TotalParsedTransactions item(s)</span>
+                                <span class="badge bg-success">@_selectedStagingIds.Count selected</span>
+                                @if (_duplicateCount > 0)
+                                {
+                                    <span class="badge bg-warning text-dark">@_duplicateCount suspected duplicate(s)</span>
+                                }
+                                @if (_preview.SkippedUpcomingCount > 0)
+                                {
+                                    <span class="badge bg-light text-dark border">@_preview.SkippedUpcomingCount upcoming skipped</span>
+                                }
+                            </div>
+                            <button type="button" class="btn btn-outline-secondary btn-sm" disabled="@_isBusy" @onclick="ResetPreview">
+                                Change File / Paste
+                            </button>
+                        </div>
+
+                        @if (_preview.Warnings.Count > 0)
+                        {
+                            <div class="alert alert-warning py-2 small">
+                                <strong>Parser notices:</strong> @string.Join(" | ", _preview.Warnings.Take(5))
+                                @if (_preview.Warnings.Count > 5)
+                                {
+                                    <span> (+@(_preview.Warnings.Count - 5) more)</span>
+                                }
+                            </div>
+                        }
+
+                        @if (_preview.Months.Count > 0)
+                        {
+                            <div class="mb-3">
+                                <h6 class="fw-semibold mb-2">Monthly Bank Settlement Reconciliation</h6>
+                                <div class="d-flex flex-column gap-2">
+                                    @foreach (var month in _preview.Months)
+                                    {
+                                        var key = GetMonthKey(month.Year, month.Month);
+                                        var selectedTxId = _selectedSettlementByMonth.GetValueOrDefault(key);
+                                        var selectedCandidate = month.AlternativeCandidates.FirstOrDefault(c => c.TransactionId == selectedTxId)
+                                                                ?? month.MatchedSettlement;
+                                        var convertChecked = _convertSettlementByMonth.GetValueOrDefault(key, false);
+
+                                        <div class="card card-body py-2 px-3 bg-light" @key="key">
+                                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                                <div>
+                                                    <span class="fw-semibold">@($"{month.Month:D2}/{month.Year}")</span>
+                                                    <span class="text-muted small ms-2">Statement total: <strong>@month.StatementTotal.ToString("N2", CultureInfo.InvariantCulture) €</strong> (@month.ItemCount items)</span>
+                                                </div>
+
+                                                @if (month.AlternativeCandidates.Count > 1)
+                                                {
+                                                    <select class="form-select form-select-sm w-auto"
+                                                            disabled="@_isBusy"
+                                                            value="@(selectedTxId?.ToString() ?? string.Empty)"
+                                                            @onchange="e => OnSettlementCandidateChanged(key, month, e)">
+                                                        <option value="">-- No bank payment --</option>
+                                                        @foreach (var cand in month.AlternativeCandidates)
+                                                        {
+                                                            <option value="@cand.TransactionId">
+                                                                @cand.Date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) - @cand.Description (@cand.Amount.ToString("N2", CultureInfo.InvariantCulture) €) [@cand.Type]
+                                                            </option>
+                                                        }
+                                                    </select>
+                                                }
+                                            </div>
+
+                                            @if (selectedCandidate is not null && selectedTxId.HasValue)
+                                            {
+                                                <div class="mt-1 d-flex flex-wrap align-items-center justify-content-between gap-2 small">
+                                                    <span>
+                                                        Matched bank payment:
+                                                        <strong>@selectedCandidate.Date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)</strong>
+                                                        — @selectedCandidate.Description
+                                                        (<strong>@selectedCandidate.Amount.ToString("N2", CultureInfo.InvariantCulture) €</strong>)
+                                                    </span>
+
+                                                    @if (selectedCandidate.Type == TransactionType.Transfer)
+                                                    {
+                                                        <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle">Already Transfer</span>
+                                                    }
+                                                    else
+                                                    {
+                                                        <div class="form-check mb-0">
+                                                            <input id="@($"convert-{key}")"
+                                                                   type="checkbox"
+                                                                   class="form-check-input"
+                                                                   checked="@convertChecked"
+                                                                   disabled="@_isBusy"
+                                                                   @onchange="e => ToggleConvertSettlement(key, (bool)(e.Value ?? false))" />
+                                                            <label class="form-check-label" for="@($"convert-{key}")">
+                                                                Mark bank payment as <code>Transfer</code> (avoid double-counting)
+                                                            </label>
+                                                        </div>
+                                                    }
+                                                </div>
+                                            }
+                                            else
+                                            {
+                                                <div class="mt-1 small text-muted">
+                                                    No matching bank payment found for @month.StatementTotal.ToString("N2", CultureInfo.InvariantCulture) €. Itemized transactions will still be imported.
+                                                </div>
+                                            }
+                                        </div>
+                                    }
+                                </div>
+                            </div>
+                        }
+
+                        @if (_preview.Rows.Count == 0)
+                        {
+                            <div class="alert alert-info mb-0">
+                                No settled Visa transactions were found in the payload.
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="table-responsive" style="max-height: 45vh;">
+                                <table class="table table-sm table-hover align-middle">
+                                    <thead class="table-light sticky-top">
+                                        <tr>
+                                            <th style="width: 40px;">
+                                                <input type="checkbox"
+                                                       class="form-check-input"
+                                                       aria-label="Select all Visa items"
+                                                       checked="@AllSelected"
+                                                       disabled="@_isBusy"
+                                                       @onchange="ToggleSelectAll" />
+                                            </th>
+                                            <th>Date</th>
+                                            <th>Description</th>
+                                            <th>Category</th>
+                                            <th>Status</th>
+                                            <th class="text-end">Amount</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var row in _preview.Rows)
+                                        {
+                                            var isSelected = _selectedStagingIds.Contains(row.StagingId);
+                                            <tr @key="row.StagingId" class="@(row.IsDuplicate ? "table-warning" : "")">
+                                                <td>
+                                                    <input type="checkbox"
+                                                           class="form-check-input"
+                                                           checked="@isSelected"
+                                                           disabled="@_isBusy"
+                                                           @onchange="e => ToggleRow(row.StagingId, (bool)(e.Value ?? false))" />
+                                                </td>
+                                                <td class="text-nowrap">@row.Date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)</td>
+                                                <td>
+                                                    <div class="fw-semibold">@row.Description</div>
+                                                    @if (!string.IsNullOrWhiteSpace(row.Notes))
+                                                    {
+                                                        <small class="text-muted d-block">@row.Notes</small>
+                                                    }
+                                                </td>
+                                                <td>
+                                                    @if (!string.IsNullOrWhiteSpace(row.ProposedCategoryName))
+                                                    {
+                                                        <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle">
+                                                            @row.ProposedCategoryName@(string.IsNullOrWhiteSpace(row.ProposedSubcategoryName) ? "" : $" / {row.ProposedSubcategoryName}")
+                                                        </span>
+                                                        @if (!string.IsNullOrWhiteSpace(row.MatchedRuleName))
+                                                        {
+                                                            <span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-1">Rule: @row.MatchedRuleName</span>
+                                                        }
+                                                    }
+                                                    else
+                                                    {
+                                                        <span class="text-muted small">Uncategorized</span>
+                                                    }
+                                                </td>
+                                                <td>
+                                                    @if (row.IsDuplicate)
+                                                    {
+                                                        <span class="badge bg-warning text-dark" title="@row.DuplicateReason">Duplicate</span>
+                                                    }
+                                                    else
+                                                    {
+                                                        <span class="badge bg-light text-dark border">New</span>
+                                                    }
+                                                </td>
+                                                <td class="text-end text-nowrap fw-semibold @(row.Type == TransactionType.Income ? "text-success" : "")">
+                                                    @(row.Type == TransactionType.Income ? "+" : "")@row.Amount.ToString("N2", CultureInfo.InvariantCulture) €
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+                    }
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" disabled="@_isBusy" @onclick="Hide">Cancel</button>
+                    @if (_preview is null)
+                    {
+                        <button type="button" class="btn btn-primary" disabled="@(_isBusy || string.IsNullOrWhiteSpace(_payload))" @onclick="HandlePreviewAsync">
+                            Preview Statement
+                        </button>
+                    }
+                    else
+                    {
+                        <button type="button" class="btn btn-primary" disabled="@(_isBusy || !CanApply)" @onclick="HandleApplyAsync">
+                            Import @_selectedStagingIds.Count Item(s)
+                        </button>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private const long MaxFileSizeBytes = 5 * 1024 * 1024;
+
+    [Parameter]
+    public string? UserId { get; set; }
+
+    [Parameter]
+    public EventCallback<VisaEnrichApplyResult> OnEnrichmentCompleted { get; set; }
+
+    private bool _isOpen;
+    private bool _isBusy;
+    private string? _errorMessage;
+    private string _payload = string.Empty;
+    private VisaEnrichPreviewResult? _preview;
+    private HashSet<Guid> _selectedStagingIds = [];
+    private Dictionary<string, Guid?> _selectedSettlementByMonth = [];
+    private Dictionary<string, bool> _convertSettlementByMonth = [];
+    private int _duplicateCount;
+
+    private bool AllSelected =>
+        _preview is not null &&
+        _preview.Rows.Count > 0 &&
+        _selectedStagingIds.Count == _preview.Rows.Count;
+
+    private bool CanApply =>
+        _selectedStagingIds.Count > 0 ||
+        _convertSettlementByMonth.Any(kvp => kvp.Value && _selectedSettlementByMonth.GetValueOrDefault(kvp.Key).HasValue);
+
+    public void Show()
+    {
+        ResetAll();
+        _isOpen = true;
+        StateHasChanged();
+    }
+
+    public void Hide()
+    {
+        if (_isBusy)
+        {
+            return;
+        }
+
+        _isOpen = false;
+        ResetAll();
+        StateHasChanged();
+    }
+
+    private void ResetAll()
+    {
+        _payload = string.Empty;
+        ResetPreview();
+    }
+
+    private void ResetPreview()
+    {
+        _errorMessage = null;
+        _preview = null;
+        _selectedStagingIds.Clear();
+        _selectedSettlementByMonth.Clear();
+        _convertSettlementByMonth.Clear();
+        _duplicateCount = 0;
+    }
+
+    private static string GetMonthKey(int year, int month) => $"{year:D4}-{month:D2}";
+
+    private async Task HandleFileSelectedAsync(InputFileChangeEventArgs e)
+    {
+        _errorMessage = null;
+        var file = e.File;
+        if (file is null)
+        {
+            return;
+        }
+
+        var ext = Path.GetExtension(file.Name);
+        if (!string.Equals(ext, ".json", StringComparison.OrdinalIgnoreCase))
+        {
+            _errorMessage = "Please upload a valid .json Visa statement file.";
+            return;
+        }
+
+        if (file.Size > MaxFileSizeBytes)
+        {
+            _errorMessage = "File size exceeds the 5 MB limit.";
+            return;
+        }
+
+        _isBusy = true;
+        try
+        {
+            await using var stream = file.OpenReadStream(MaxFileSizeBytes);
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            _payload = await reader.ReadToEndAsync();
+        }
+        catch (Exception)
+        {
+            _errorMessage = "Could not read the selected file.";
+            return;
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+
+        await HandlePreviewAsync();
+    }
+
+    private async Task HandlePreviewAsync()
+    {
+        _errorMessage = null;
+
+        if (string.IsNullOrWhiteSpace(UserId))
+        {
+            _errorMessage = "You must be signed in to enrich Visa transactions.";
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_payload))
+        {
+            _errorMessage = "Please upload a Visa JSON file or paste its contents.";
+            return;
+        }
+
+        _isBusy = true;
+        try
+        {
+            var result = await VisaEnrichmentService.PreviewEnrichmentAsync(UserId, _payload);
+            if (!result.IsSuccess || result.Value is null)
+            {
+                _errorMessage = result.ErrorMessage ?? "Failed to parse Visa statement.";
+                return;
+            }
+
+            _preview = result.Value;
+            _duplicateCount = _preview.Rows.Count(r => r.IsDuplicate);
+            _selectedStagingIds = _preview.Rows
+                .Where(r => r.SelectedByDefault)
+                .Select(r => r.StagingId)
+                .ToHashSet();
+
+            _selectedSettlementByMonth = [];
+            _convertSettlementByMonth = [];
+            foreach (var month in _preview.Months)
+            {
+                var key = GetMonthKey(month.Year, month.Month);
+                _selectedSettlementByMonth[key] = month.MatchedSettlement?.TransactionId;
+                _convertSettlementByMonth[key] = month.ConvertSettlementToTransferByDefault;
+            }
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private async Task HandleApplyAsync()
+    {
+        if (string.IsNullOrWhiteSpace(UserId) || _preview is null || !CanApply)
+        {
+            return;
+        }
+
+        _errorMessage = null;
+        _isBusy = true;
+        try
+        {
+            var settlementsToConvert = _preview.Months
+                .Select(m =>
+                {
+                    var key = GetMonthKey(m.Year, m.Month);
+                    var txId = _selectedSettlementByMonth.GetValueOrDefault(key);
+                    var shouldConvert = _convertSettlementByMonth.GetValueOrDefault(key, false);
+                    return (Month: m, TxId: txId, ShouldConvert: shouldConvert);
+                })
+                .Where(x => x.ShouldConvert && x.TxId.HasValue)
+                .Select(x => new VisaSettlementConversion(
+                    x.TxId!.Value,
+                    x.Month.Year,
+                    x.Month.Month,
+                    _preview.Rows.Count(r => _selectedStagingIds.Contains(r.StagingId) && r.Year == x.Month.Year && r.Month == x.Month.Month),
+                    x.Month.StatementTotal))
+                .ToList();
+
+            var items = _preview.Rows
+                .Where(r => _selectedStagingIds.Contains(r.StagingId))
+                .Select(r => new VisaEnrichApplyItem(
+                    r.Date,
+                    r.Amount,
+                    r.Type,
+                    r.Description,
+                    r.Notes,
+                    r.ProposedCategoryId,
+                    r.ProposedSubcategoryId))
+                .ToList();
+
+            var result = await VisaEnrichmentService.ApplyEnrichmentAsync(UserId, settlementsToConvert, items);
+            if (!result.IsSuccess || result.Value is null)
+            {
+                _errorMessage = result.ErrorMessage ?? "Failed to apply Visa statement.";
+                return;
+            }
+
+            _isOpen = false;
+            ResetAll();
+            await OnEnrichmentCompleted.InvokeAsync(result.Value);
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private void OnSettlementCandidateChanged(string monthKey, VisaMonthPreview month, ChangeEventArgs e)
+    {
+        if (Guid.TryParse(e.Value?.ToString(), out var txId))
+        {
+            _selectedSettlementByMonth[monthKey] = txId;
+            var cand = month.AlternativeCandidates.FirstOrDefault(c => c.TransactionId == txId);
+            _convertSettlementByMonth[monthKey] = cand is not null && cand.Type != TransactionType.Transfer;
+        }
+        else
+        {
+            _selectedSettlementByMonth[monthKey] = null;
+            _convertSettlementByMonth[monthKey] = false;
+        }
+    }
+
+    private void ToggleConvertSettlement(string monthKey, bool convert)
+    {
+        _convertSettlementByMonth[monthKey] = convert;
+    }
+
+    private void ToggleRow(Guid stagingId, bool selected)
+    {
+        if (selected)
+        {
+            _selectedStagingIds.Add(stagingId);
+        }
+        else
+        {
+            _selectedStagingIds.Remove(stagingId);
+        }
+    }
+
+    private void ToggleSelectAll(ChangeEventArgs e)
+    {
+        if (_preview is null)
+        {
+            return;
+        }
+
+        var selectAll = (bool)(e.Value ?? false);
+        _selectedStagingIds = selectAll
+            ? _preview.Rows.Select(r => r.StagingId).ToHashSet()
+            : [];
+    }
+}

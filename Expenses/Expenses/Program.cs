@@ -13,6 +13,7 @@ using Expenses.Services.Json;
 using Expenses.Services.PayPal;
 using Expenses.Services.Rules;
 using Expenses.Services.Transactions;
+using Expenses.Services.Visa;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -101,6 +102,8 @@ builder.Services.AddSingleton<IJsonTransactionParser, JsonTransactionParser>();
 builder.Services.AddScoped<IJsonImportService, JsonImportService>();
 builder.Services.AddSingleton<IPayPalActivityParser, PayPalActivityParser>();
 builder.Services.AddScoped<IPayPalEnrichmentService, PayPalEnrichmentService>();
+builder.Services.AddSingleton<IVisaStatementParser, VisaStatementParser>();
+builder.Services.AddScoped<IVisaEnrichmentService, VisaEnrichmentService>();
 
 var app = builder.Build();
 
