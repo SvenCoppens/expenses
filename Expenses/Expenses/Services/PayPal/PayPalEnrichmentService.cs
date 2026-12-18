@@ -13,7 +13,11 @@ public class PayPalEnrichmentService(
     IPayPalActivityParser parser,
     ILogger<PayPalEnrichmentService> logger) : IPayPalEnrichmentService
 {
-    private const int MatchWindowDays = 3;
+    // PayPal collects bank-funded purchases by SEPA direct debit, which reaches the bank a few
+    // business days after the purchase (more across a weekend). So the bank date may lag well
+    // behind the PayPal date, but only rarely lead it.
+    private const int MaxDaysBankBeforePayPal = 3;
+    private const int MaxDaysBankAfterPayPal = 10;
 
     public async Task<Result<PayPalEnrichPreviewResult>> PreviewEnrichmentAsync(
         string userId,
@@ -48,8 +52,8 @@ public class PayPalEnrichmentService(
         {
             await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
 
-            var minDate = activities.Min(a => a.Date).AddDays(-MatchWindowDays);
-            var maxDate = activities.Max(a => a.Date).AddDays(MatchWindowDays);
+            var minDate = activities.Min(a => a.Date).AddDays(-MaxDaysBankBeforePayPal);
+            var maxDate = activities.Max(a => a.Date).AddDays(MaxDaysBankAfterPayPal);
 
             var candidateTransactions = await context.Transactions
                 .AsNoTracking()
@@ -104,10 +108,11 @@ public class PayPalEnrichmentService(
                         continue;
                     }
 
-                    var diff = Math.Abs(tx.Date.DayNumber - act.Date.DayNumber);
-                    if (diff <= MatchWindowDays)
+                    // Positive: the bank booked it after PayPal. Closest pairs still win below.
+                    var lag = tx.Date.DayNumber - act.Date.DayNumber;
+                    if (lag >= -MaxDaysBankBeforePayPal && lag <= MaxDaysBankAfterPayPal)
                     {
-                        pairs.Add((tx, act, diff));
+                        pairs.Add((tx, act, Math.Abs(lag)));
                     }
                 }
             }

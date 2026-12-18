@@ -277,7 +277,7 @@ else
                                 }
                             </td>
                             <td><span class="badge bg-info-subtle text-info-emphasis border border-info-subtle">Transaction group</span></td>
-                            <td class="@(group.NetAmount >= 0 ? "text-danger" : "text-warning-emphasis") text-end font-monospace fw-semibold" data-testid="transaction-group-net">
+                            <td class="@(group.NetAmount >= 0 ? "text-danger" : "text-warning-emphasis") text-end font-monospace fw-semibold text-nowrap" data-testid="transaction-group-net">
                                 @FormatGroupNet(group.NetAmount)
                             </td>
                             <td class="tx-notes">@group.Notes</td>
@@ -442,7 +442,7 @@ else
                                           data-testid="payment-method-badge">@transaction.PaymentMethod.ToDisplayName()</span>
                                 }
                             </td>
-                            <td class="@GetAmountClass(transaction.Type) text-end font-monospace">
+                            <td class="@GetAmountClass(transaction.Type) text-end font-monospace text-nowrap">
                                 @FormatCurrency(transaction.Amount, transaction.Type)
                             </td>
                             <td class="tx-notes">@transaction.Notes</td>

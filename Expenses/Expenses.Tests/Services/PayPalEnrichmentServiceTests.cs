@@ -170,4 +170,53 @@ public class PayPalEnrichmentServiceTests : IClassFixture<SqliteTestDbFixture>
         result.Value.MatchedRows.First(r => r.TransactionId == txDay1.Id).MerchantName.Should().Be("Merchant One");
         result.Value.MatchedRows.First(r => r.TransactionId == txDay2.Id).MerchantName.Should().Be("Merchant Two");
     }
+
+    [Theory]
+    [InlineData(7, true)]   // SEPA direct debit booked a week after the purchase
+    [InlineData(10, true)]
+    [InlineData(11, false)]
+    [InlineData(-3, true)]
+    [InlineData(-4, false)]
+    public async Task PreviewEnrichmentAsync_BankBookingLagsPayPalDate_MatchesWithinAsymmetricWindow(int bankLagDays, bool shouldMatch)
+    {
+        // Arrange
+        var userId = "pp-user-" + Guid.NewGuid();
+        var payPalDate = new DateOnly(2026, 9, 18);
+        var bankTx = new Transaction
+        {
+            UserId = userId,
+            Date = payPalDate.AddDays(bankLagDays),
+            Amount = 107.95m,
+            Description = "1053155471353/PAYPAL",
+            Type = TransactionType.Expense
+        };
+
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.Users.Add(new ApplicationUser { Id = userId, UserName = userId, Email = $"{userId}@test.local" });
+            ctx.Transactions.Add(bankTx);
+            await ctx.SaveChangesAsync();
+        }
+
+        // Shape of PayPal's English activity download: quoted fields, comma decimals.
+        const string payPalCsv = """
+            "Date","Time","TimeZone","Name","Type","Status","Currency","Gross","Fee","Net","Transaction ID"
+            "18/09/2026","20:22:06","CEST","Zalando SE","Express Checkout Payment","Completed","EUR","-107,95","0,00","-107,95","TESTTXN0001"
+            """;
+
+        // Act
+        var result = await CreateService().PreviewEnrichmentAsync(userId, payPalCsv);
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        if (shouldMatch)
+        {
+            result.Value!.MatchedRows.Should().ContainSingle()
+                .Which.ProposedDescription.Should().Be("PayPal - Zalando SE");
+        }
+        else
+        {
+            result.Value!.MatchedRows.Should().BeEmpty();
+        }
+    }
 }

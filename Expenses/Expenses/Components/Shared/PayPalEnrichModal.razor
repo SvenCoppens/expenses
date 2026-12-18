@@ -28,7 +28,7 @@
                     {
                         <p class="text-muted small">
                             Upload or paste your PayPal Activity export (CSV or JSON). Matched bank transactions containing <code>PayPal</code>
-                            (same amount within ±3 days) will be updated with the real merchant name and auto-categorized using your
+                            (same amount, booked by your bank up to 3 days before or 10 days after the PayPal date) will be updated with the real merchant name and auto-categorized using your
                             <a href="category-rules">Category Rules</a>.
                         </p>
 
@@ -98,7 +98,7 @@
                         @if (_preview.MatchedRows.Count == 0)
                         {
                             <div class="alert alert-info mb-0">
-                                No matching PayPal transactions were found within ±3 days and exact amount.
+                                No bank transactions matched these PayPal records (same amount, booked up to 3 days before or 10 days after the PayPal date).
                             </div>
                         }
                         else
