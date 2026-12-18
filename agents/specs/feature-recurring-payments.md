@@ -4,8 +4,14 @@ Status: **Planned** (spec agreed 2026-12-18, not started)
 
 Decisions taken with the user:
 1. Results live in the **"Recurring payments" tab of the Insights page**; price increases also appear as signals (`feature-outliers.md`).
+2. (2026-12-19) Moved here from `feature-outliers.md`, which became category-only: recognising one payee across transactions, the "new merchant" signal and the "price increase" signal. **To decide when this spec is picked up:** recognise a payee by a text-based `MerchantKey` (fragile when bank descriptions change) or by the category rule that matched the transaction (stays correct as long as the rules are kept up to date; needs payee-specific rules, see "Multi-pattern category rules" in `NEXT_STEPS.md`). "MerchantKey" below stands for whichever is chosen.
 
-Depends on: `feature-outliers.md` (`MerchantKey`), `feature-category-trends.md` (Insights page). Uses `feature-fixed-variable-costs.md` (essential vs. discretionary, via `SpendingNecessityResolver`) for the yearly-cost split when available.
+Moved from the outliers spec (signals on the Outliers tab and the Home card):
+- **New merchant:** a payee not seen in the previous 12 months, expense ≥ €20. Unenriched PayPal debits excluded.
+- **Price increase:** latest amount of an active recurring payment ≥ 5% and ≥ €1 above its previous amount. "Netflix: €13.99 → €15.99 (+€24/year)".
+- If a `MerchantKey` is chosen: build it from anonymised real descriptions the user provides per bank format (card payment with timestamp, SEPA domiciliëring, PayPal enriched and unenriched, Visa items), not from database probing; `DashboardService.BuildTopMerchants` should then group on it too (dated card payments never group today).
+
+Depends on: `feature-outliers.md` (signals), `feature-category-trends.md` (Insights page). Uses `feature-fixed-variable-costs.md` (essential vs. discretionary, via `SpendingNecessityResolver`) for the yearly-cost split when available.
 
 Fixed vs. variable is **not** a category setting (decided 2026-12-18): this feature is where it comes from. A detected recurring payment with a stable amount is a fixed cost; the list of active recurring payments is the fixed-cost view. It is not shown as a separate "fixed €X / variable €Y" split anywhere, to avoid a second parallel split next to essential/discretionary.
 

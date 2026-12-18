@@ -3,6 +3,7 @@ using Bunit;
 using Bunit.TestDoubles;
 using Expenses.Common;
 using Expenses.Models.DTOs;
+using Expenses.Models.Enums;
 using Expenses.Services.Backup;
 using Expenses.Services.Categories;
 using Expenses.Services.Csv;
@@ -63,6 +64,11 @@ public abstract class BunitTestContext : TestContext
             .Returns(Result<IReadOnlyList<TransactionGroupDto>>.Success([]));
         MockTransactionGroupService.GetTransactionGroupsByIdsAsync(Arg.Any<string>(), Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<CancellationToken>())
             .Returns(Result<IReadOnlyList<TransactionGroupDto>>.Success([]));
+
+        // Home shows the "This month" signals card; default to nothing unusual so it stays hidden.
+        MockInsightsService.GetSignalsAsync(Arg.Any<string>(), Arg.Any<DateOnly?>(), Arg.Any<DashboardViewMode>(), Arg.Any<CancellationToken>())
+            .Returns(Result<InsightSignalsDto>.Success(new InsightSignalsDto(
+                new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 1), true, DashboardViewMode.TransactionGroups, [], [], [])));
 
         Services.AddSingleton(MockCategoryService);
         Services.AddSingleton(MockCategoryRuleService);

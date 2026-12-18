@@ -14,7 +14,7 @@
     <small class="text-muted">Where your spending drifts compared with what is normal for you</small>
 </div>
 
-@* Outliers and Recurring payments get their own tabs in later features. *@
+@* Recurring payments gets its own tab in a later feature. *@
 <ul class="nav nav-tabs mb-3" role="tablist" data-testid="insights-tabs">
     <li class="nav-item" role="presentation">
         <button type="button"
@@ -26,25 +26,49 @@
             Trends
         </button>
     </li>
+    <li class="nav-item" role="presentation">
+        <button type="button"
+                class="nav-link @(_activeTab == OutliersTabName ? "active" : "")"
+                role="tab"
+                aria-selected="@(_activeTab == OutliersTabName ? "true" : "false")"
+                data-testid="insights-tab-outliers"
+                @onclick="() => _activeTab = OutliersTabName">
+            Outliers
+        </button>
+    </li>
 </ul>
 
 @if (string.IsNullOrEmpty(_userId))
 {
     <div class="alert alert-warning">Sign in to see your insights.</div>
 }
-else if (_activeTab == TrendsTab)
+else if (_activeTab == OutliersTabName)
+{
+    <OutliersTab UserId="@_userId" />
+}
+else
 {
     <CategoryTrendsTab UserId="@_userId" />
 }
 
 @code {
     private const string TrendsTab = "trends";
+    private const string OutliersTabName = "outliers";
 
     [CascadingParameter]
     private Task<AuthenticationState>? AuthenticationStateTask { get; set; }
 
+    /// <summary>Opens a tab directly, e.g. <c>/insights?tab=outliers</c> from the Home "This month" card.</summary>
+    [SupplyParameterFromQuery(Name = "tab")]
+    public string? QueryTab { get; set; }
+
     private string? _userId;
     private string _activeTab = TrendsTab;
+
+    protected override void OnParametersSet()
+    {
+        _activeTab = string.Equals(QueryTab, OutliersTabName, StringComparison.OrdinalIgnoreCase) ? OutliersTabName : TrendsTab;
+    }
 
     protected override async Task OnInitializedAsync()
     {

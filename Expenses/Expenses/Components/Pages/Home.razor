@@ -9,6 +9,7 @@
 @using Expenses.Models.Enums
 @using Expenses.Models.ViewModels
 @using Expenses.Components.Shared
+@using Expenses.Components.Insights
 @using Expenses.Services.Dashboard
 
 @inject IDashboardService DashboardService
@@ -71,6 +72,12 @@
                 </div>
             </div>
         </div>
+
+        @* Always the current month, whatever timeframe is selected above; hidden when nothing stands out. *@
+        @if (!string.IsNullOrEmpty(_userId))
+        {
+            <ThisMonthSignalsCard UserId="@_userId" ViewMode="_viewMode" />
+        }
 
         @if (_isLoading && _summary is null)
         {

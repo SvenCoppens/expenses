@@ -11,13 +11,14 @@ Each spec is self-contained: background with file references, acceptance criteri
 | 1 | **[Security] Package update:** `Microsoft.AspNetCore.Identity.EntityFrameworkCore` 10.0.9 has advisory `GHSA-47j5-f64q-w7xc` (`NU1902`, moderate). Update to the latest 10.0.x patch together with all `Microsoft.AspNetCore.*` / `Microsoft.EntityFrameworkCore.*` packages so versions stay aligned; run the full test suite. | none needed | Done (all six packages on 10.0.16, tests green) |
 | 2 | **Essential vs. discretionary spending:** set on main categories with an optional subcategory override; dashboard splits what you have to pay from what you can cut. Fixed vs. variable is not a setting: it comes from recurring-payment detection (#5). | `agents/specs/feature-fixed-variable-costs.md` | Done (build and tests green) |
 | 3 | **Category trends & comparison** (new Insights page, Trends tab): per category month by month vs. the median of the previous 6 months, same month last year, YTD and 12-vs-12; a category × month table with colour shading. | `agents/specs/feature-category-trends.md` | Done (build and tests green) |
-| 4 | **Outliers & signals** (Insights "Outliers" tab + Home "This month" card): category spikes and drops, unusual transactions, new merchants, price increases; introduces the shared `MerchantKey`. | `agents/specs/feature-outliers.md` | Spec agreed |
-| 5 | **Recurring payments & subscriptions** (Insights tab): detect monthly/quarterly/yearly payments, yearly cost, price changes, possibly stopped ones; confirm/ignore per merchant. | `agents/specs/feature-recurring-payments.md` | Spec agreed |
-| 6 | **Budgets per category:** monthly budget per main category with history, Budgets page and Home card, end-of-month projection from each category's own history, year-to-date view, suggestions from the trends. | `agents/specs/feature-category-budgets.md` | Spec agreed |
-| 7 | **Data quality** (pick up whenever uncategorized spending gets in the way): see "Data quality items" below. | see below | Planned |
-| 8 | "Paid with" filter on the Home dashboard | `agents/specs/feature-dashboard-payment-method-filter.md` | Planned |
-| 9 | **Savings insights:** savings rate trend and goals ("18% this year vs. 12% last year"), "what if" savings ("Restaurant back to its 2025 average frees €1,100/year"). | Spec to write | Idea |
-| 10 | Multi-account tracking & net worth (section 1) - basis for tracking savings and investments. | Spec to write | Idea |
+| 4 | **Outliers & signals** (Insights "Outliers" tab + Home "This month" card), **category only**: category spikes and drops, unusually large purchases for their category. New merchants and price increases moved to #6. | `agents/specs/feature-outliers.md` | Done (build and tests green) |
+| 5 | **Multi-pattern category rules:** one rule holds several patterns ("matches when any of them matches"), so a merchant whose bank text changes (`Bcmc` → `Bancontact`, other branch, new processor) stays one rule instead of several. Covers the rule editor, `CategoryRuleEvaluator`, the rule JSON export/import and a migration of the existing single `Pattern`. Also prepares #6: a payee-specific rule can identify one payee reliably. | Spec to write | Idea |
+| 6 | **Recurring payments & subscriptions** (Insights tab): detect monthly/quarterly/yearly payments, yearly cost, price changes, possibly stopped ones; confirm/ignore per merchant. Also takes over "new merchant" and "price increase" signals and the payee recognition question (`MerchantKey` vs. category rules). | `agents/specs/feature-recurring-payments.md` | Spec agreed |
+| 7 | **Budgets per category:** monthly budget per main category with history, Budgets page and Home card, end-of-month projection from each category's own history, year-to-date view, suggestions from the trends. | `agents/specs/feature-category-budgets.md` | Spec agreed |
+| 8 | **Data quality** (pick up whenever uncategorized spending gets in the way): see "Data quality items" below. | see below | Planned |
+| 9 | "Paid with" filter on the Home dashboard | `agents/specs/feature-dashboard-payment-method-filter.md` | Planned |
+| 10 | **Savings insights:** savings rate trend and goals ("18% this year vs. 12% last year"), "what if" savings ("Restaurant back to its 2025 average frees €1,100/year"). | Spec to write | Idea |
+| 11 | Multi-account tracking & net worth (section 1) - basis for tracking savings and investments. | Spec to write | Idea |
 | - | Refunds & reimbursements | `agents/specs/feature-refunds.md` | Done |
 | - | Transaction groups and "Mark as refund" rule action | `agents/specs/feature-transaction-groups.md` | Done |
 
@@ -39,7 +40,7 @@ Each spec is self-contained: background with file references, acceptance criteri
 
 ---
 
-## 1. Multi-Account Tracking (order 10 in the table above)
+## 1. Multi-Account Tracking (order 11 in the table above)
 - **Partly covered:** transactions now carry a `PaymentMethod` (Bank, MealVouchers, MobilityBudget, Cash). A full `Account` entity would replace or extend that enum; migrate existing `PaymentMethod` values into accounts instead of adding a second, parallel concept.
 - Introduce an `Account` entity (e.g., Checking, Savings, Stocks/Investments, Meal Vouchers, Cash) scoped per user.
 - Link `Transaction` records to an `AccountId` (and optional destination account for `Transfer` transactions so transfers move balances between accounts without distorting income/expense totals).

@@ -1,0 +1,120 @@
+@implements IDisposable
+
+@using System.Globalization
+@using Expenses.Models.DTOs
+@using Expenses.Models.Enums
+@using Expenses.Services.Insights
+
+@inject IInsightsService Insights
+
+@* Home "This month" card: the current month's top signals by € impact; hidden when there are none (or on errors). *@
+@if (_top.Count > 0)
+{
+    <div class="card shadow-sm mb-4 border-warning" data-testid="this-month-signals">
+        <div class="card-header bg-white d-flex justify-content-between align-items-center py-2">
+            <div>
+                <h6 class="mb-0">This month</h6>
+                <small class="text-muted">What stands out so far</small>
+            </div>
+            <a href="insights?tab=outliers" class="small text-decoration-none" data-testid="this-month-signals-see-all">See all &rarr;</a>
+        </div>
+        <ul class="list-group list-group-flush">
+            @foreach (var signal in _top)
+            {
+                <li class="list-group-item d-flex justify-content-between align-items-center gap-2 small" data-testid="this-month-signal">
+                    @switch (signal)
+                    {
+                        case CategorySignalDto category:
+                            var isSpike = category.Kind == InsightSignalKind.CategorySpike;
+                            <a href="@OutliersTab.CategoryUrl(category, _month)" class="text-decoration-none text-truncate">
+                                <span class="fw-semibold">@category.DisplayName</span>: @FormatAmount(category.Amount), usually @FormatAmount(category.Baseline)
+                            </a>
+                            <span class="text-nowrap @(isSpike ? "text-danger" : "text-success")">
+                                @(category.DeltaPercent is { } pct ? FormatPercent(pct) : FormatDelta(category.DeltaAmount))
+                            </span>
+                            break;
+                        case UnusualTransactionSignalDto tx:
+                            <a href="@OutliersTab.TransactionUrl(tx)" class="text-decoration-none text-truncate">
+                                <span class="fw-semibold">@FormatAmount(tx.Amount)</span> - @tx.Description
+                                <span class="text-muted">(@tx.CategoryDisplayName, usually @FormatAmount(tx.UsualAmount))</span>
+                            </a>
+                            <span class="text-nowrap text-danger">unusual</span>
+                            break;
+                    }
+                </li>
+            }
+        </ul>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public string UserId { get; set; } = string.Empty;
+
+    /// <summary>Category signals follow the dashboard's "Transaction groups | Items" switch.</summary>
+    [Parameter]
+    public DashboardViewMode ViewMode { get; set; } = DashboardViewMode.TransactionGroups;
+
+    private IReadOnlyList<InsightSignalDto> _top = [];
+    private DateOnly _month;
+    private (string UserId, DashboardViewMode ViewMode)? _loadedFor;
+    private CancellationTokenSource? _loadCts;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (string.IsNullOrEmpty(UserId) || _loadedFor == (UserId, ViewMode))
+        {
+            return;
+        }
+
+        _loadedFor = (UserId, ViewMode);
+
+        _loadCts?.Cancel();
+        _loadCts?.Dispose();
+        _loadCts = new CancellationTokenSource();
+        var ct = _loadCts.Token;
+
+        try
+        {
+            var result = await Insights.GetSignalsAsync(UserId, null, ViewMode, ct);
+            if (ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            // A secondary card: on failure it simply stays hidden (the service logs the error).
+            if (result is { IsSuccess: true, Value: { } signals })
+            {
+                _month = signals.Month;
+                _top = signals.TopByImpact(InsightThresholds.HomeTopCount);
+            }
+            else
+            {
+                _top = [];
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded by a newer request.
+        }
+    }
+
+    private static string FormatAmount(decimal amount) =>
+        $"€{amount.ToString("N0", CultureInfo.InvariantCulture)}";
+
+    private static string FormatDelta(decimal delta) =>
+        delta >= 0m
+            ? $"+€{delta.ToString("N0", CultureInfo.InvariantCulture)}"
+            : $"-€{Math.Abs(delta).ToString("N0", CultureInfo.InvariantCulture)}";
+
+    private static string FormatPercent(decimal percent) =>
+        percent > 0m
+            ? $"+{percent.ToString("0", CultureInfo.InvariantCulture)}%"
+            : $"{percent.ToString("0", CultureInfo.InvariantCulture)}%";
+
+    public void Dispose()
+    {
+        _loadCts?.Cancel();
+        _loadCts?.Dispose();
+    }
+}

@@ -1,0 +1,284 @@
+@implements IDisposable
+
+@using System.Globalization
+@using Expenses.Models.DTOs
+@using Expenses.Models.Enums
+@using Expenses.Components.Shared
+@using Expenses.Services.Insights
+
+@inject IInsightsService Insights
+
+@* Insights "Outliers" tab: what is unusual in one month, measured against the user's categories. *@
+<div class="card mb-3 p-3 bg-light shadow-sm">
+    <div class="row g-2 align-items-end">
+        <div class="col-6 col-md-3 col-xl-2">
+            <label class="form-label small" for="outliers-month">Month</label>
+            <input type="month"
+                   id="outliers-month"
+                   class="form-control form-control-sm"
+                   data-testid="outliers-month"
+                   value="@ToMonthValue(_selectedMonth)"
+                   max="@ToMonthValue(_signals?.CurrentMonth)"
+                   @onchange="OnMonthChangedAsync" />
+        </div>
+        <div class="col-6 col-md-9 col-xl-10 text-md-end">
+            <TransactionGroupViewSwitch ViewMode="_viewMode" ViewModeChanged="OnViewModeChangedAsync" />
+        </div>
+    </div>
+</div>
+
+@if (!string.IsNullOrEmpty(_errorMessage))
+{
+    <div class="alert alert-danger" role="alert" data-testid="outliers-error">@_errorMessage</div>
+}
+
+@if (_isLoading && _signals is null)
+{
+    <div class="text-center py-5">
+        <div class="spinner-border text-primary" role="status">
+            <span class="visually-hidden">Loading outliers...</span>
+        </div>
+    </div>
+}
+else if (_signals is not null)
+{
+    var monthLabel = MonthLabel(_signals.Month);
+
+    if (_signals.MonthInProgress)
+    {
+        <div class="alert alert-info py-2 small" data-testid="outliers-in-progress">
+            @monthLabel is still in progress: it is evaluated so far, so only spikes and unusual purchases can show up.
+        </div>
+    }
+
+    if (_signals.IsEmpty)
+    {
+        <div class="text-center text-muted py-5" data-testid="outliers-empty">
+            Nothing unusual in @monthLabel.
+        </div>
+    }
+    else
+    {
+        <div class="row g-3">
+            @if (_signals.Spikes.Count > 0)
+            {
+                <div class="col-12 col-xl-6">
+                    @RenderCategoryCard("Above normal", "Categories spending far more than usual", _signals.Spikes, "outliers-spikes")
+                </div>
+            }
+
+            @if (_signals.UnusualTransactions.Count > 0)
+            {
+                <div class="col-12 col-xl-6">
+                    <div class="card shadow-sm h-100" data-testid="outliers-unusual">
+                        <div class="card-header bg-white py-3">
+                            <h5 class="mb-0">Unusual purchases</h5>
+                            <small class="text-muted">Much bigger than what you usually spend in that category</small>
+                        </div>
+                        <ul class="list-group list-group-flush">
+                            @foreach (var tx in _signals.UnusualTransactions)
+                            {
+                                <li class="list-group-item d-flex justify-content-between align-items-center gap-2"
+                                    data-testid="outlier-unusual-@tx.TransactionId">
+                                    <div class="text-truncate">
+                                        <a href="@TransactionUrl(tx)" class="fw-medium text-decoration-none text-truncate d-block">@tx.Description</a>
+                                        <div class="small text-muted">
+                                            @tx.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+                                            · <span class="outliers-dot" style="background-color: @tx.ColorCode;"></span>
+                                            @tx.CategoryDisplayName
+                                        </div>
+                                    </div>
+                                    <div class="text-end text-nowrap">
+                                        <div class="fw-semibold text-danger">@FormatAmount(tx.Amount, decimals: true)</div>
+                                        <div class="small text-muted"
+                                             title="Median of @tx.ComparedCount expenses in @(tx.ComparedWithSubcategory ? tx.CategoryDisplayName : tx.CategoryName) over the @InsightThresholds.UnusualHistoryMonths months before; unusual above @FormatAmount(tx.ThresholdAmount, decimals: true)">
+                                            usually @FormatAmount(tx.UsualAmount)
+                                        </div>
+                                    </div>
+                                </li>
+                            }
+                        </ul>
+                    </div>
+                </div>
+            }
+
+            @if (_signals.Drops.Count > 0)
+            {
+                <div class="col-12 col-xl-6">
+                    @RenderCategoryCard("Below normal", "Categories where you spent far less than usual", _signals.Drops, "outliers-drops")
+                </div>
+            }
+        </div>
+    }
+
+    <p class="small text-muted mt-3 mb-0">
+        Normal = the median of the @InsightsService.BaselineMonths months before @monthLabel (as on the Trends tab).
+        Above normal: more than @Percent(InsightThresholds.SpikeRatio - 1m) and at least @FormatAmount(InsightThresholds.MinCategoryDelta) above it;
+        below normal: more than @Percent(1m - InsightThresholds.DropRatio) and at least @FormatAmount(InsightThresholds.MinCategoryDelta) below it (completed months only).
+        A purchase is unusual from @FormatAmount(InsightThresholds.MinUnusualAmount) on, when it is more than
+        @(InsightThresholds.UnusualPercentileMultiplier.ToString("0.#", CultureInfo.InvariantCulture)) × what 90% of the
+        (sub)category's expenses of the last @InsightThresholds.UnusualHistoryMonths months stayed under.
+    </p>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public string UserId { get; set; } = string.Empty;
+
+    private InsightSignalsDto? _signals;
+    private DateOnly? _selectedMonth;
+    // Not remembered: every visit starts in the Transaction groups view, like the other tabs.
+    private DashboardViewMode _viewMode = DashboardViewMode.TransactionGroups;
+    private bool _isLoading = true;
+    private string? _errorMessage;
+    private CancellationTokenSource? _loadCts;
+
+    // Category amounts are expenses minus refunds, so drill-down links filter on both types.
+    private static readonly string SpendingTypesQuery = $"type={TransactionType.Expense}&type={TransactionType.Refund}";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        if (string.IsNullOrEmpty(UserId))
+        {
+            _isLoading = false;
+            return;
+        }
+
+        _loadCts?.Cancel();
+        _loadCts?.Dispose();
+        _loadCts = new CancellationTokenSource();
+        var ct = _loadCts.Token;
+
+        _isLoading = true;
+        _errorMessage = null;
+
+        try
+        {
+            var result = await Insights.GetSignalsAsync(UserId, _selectedMonth, _viewMode, ct);
+            if (ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (result.IsSuccess && result.Value is { } signals)
+            {
+                _signals = signals;
+                // The service picks the default month (the current one).
+                _selectedMonth = signals.Month;
+            }
+            else
+            {
+                _errorMessage = result.ErrorMessage ?? "Failed to load the outliers.";
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded by a newer request.
+        }
+        finally
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                _isLoading = false;
+            }
+        }
+    }
+
+    private async Task OnMonthChangedAsync(ChangeEventArgs e)
+    {
+        if (DateOnly.TryParseExact($"{e.Value}-01", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var month))
+        {
+            _selectedMonth = month;
+            await LoadAsync();
+        }
+    }
+
+    private async Task OnViewModeChangedAsync(DashboardViewMode viewMode)
+    {
+        _viewMode = viewMode;
+        await LoadAsync();
+    }
+
+    private RenderFragment RenderCategoryCard(string title, string subtitle, IReadOnlyList<CategorySignalDto> signals, string testId) => __builder =>
+    {
+        <div class="card shadow-sm h-100" data-testid="@testId">
+            <div class="card-header bg-white py-3">
+                <h5 class="mb-0">@title</h5>
+                <small class="text-muted">@subtitle</small>
+            </div>
+            <ul class="list-group list-group-flush">
+                @foreach (var signal in signals)
+                {
+                    var isSpike = signal.Kind == InsightSignalKind.CategorySpike;
+                    <li class="list-group-item d-flex justify-content-between align-items-center gap-2"
+                        data-testid="outlier-category-@signal.DisplayName">
+                        <div class="d-flex align-items-center gap-2 text-truncate">
+                            <span class="outliers-dot" style="background-color: @signal.ColorCode;"></span>
+                            <a href="@CategoryUrl(signal, _signals!.Month)" class="fw-medium text-decoration-none text-truncate">@signal.DisplayName</a>
+                        </div>
+                        <div class="text-end text-nowrap">
+                            <span class="fw-semibold">@FormatAmount(signal.Amount)</span>
+                            <span class="small text-muted ms-1">usually @FormatAmount(signal.Baseline)</span>
+                            <span class="small ms-1 @(isSpike ? "text-danger" : "text-success")">
+                                @FormatDelta(signal.DeltaAmount)@(signal.DeltaPercent is { } pct ? $" ({FormatPercent(pct)})" : "")
+                            </span>
+                        </div>
+                    </li>
+                }
+            </ul>
+        </div>
+    };
+
+    /// <summary>Transactions of the signal's (sub)category in the month.</summary>
+    internal static string CategoryUrl(CategorySignalDto signal, DateOnly month)
+    {
+        var categoryFilter = signal.CategoryId is null
+            ? "uncategorized=true"
+            : $"categoryId={(signal.SubcategoryId ?? signal.CategoryId):D}";
+        var start = month.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var end = month.AddMonths(1).AddDays(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        return $"transactions?startDate={start}&endDate={end}&{categoryFilter}&{SpendingTypesQuery}";
+    }
+
+    /// <summary>The expense's day in its (sub)category.</summary>
+    internal static string TransactionUrl(UnusualTransactionSignalDto tx)
+    {
+        var categoryFilter = tx.CategoryId is null
+            ? "uncategorized=true"
+            : $"categoryId={(tx.SubcategoryId ?? tx.CategoryId):D}";
+        var day = tx.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        return $"transactions?startDate={day}&endDate={day}&{categoryFilter}&type={TransactionType.Expense}";
+    }
+
+    private static string MonthLabel(DateOnly month) => month.ToString("MMMM yyyy", CultureInfo.InvariantCulture);
+
+    private static string ToMonthValue(DateOnly? month) =>
+        month?.ToString("yyyy-MM", CultureInfo.InvariantCulture) ?? "";
+
+    private static string FormatAmount(decimal amount, bool decimals = false) =>
+        $"€{amount.ToString(decimals ? "N2" : "N0", CultureInfo.InvariantCulture)}";
+
+    private static string FormatDelta(decimal delta) =>
+        delta >= 0m
+            ? $"+€{delta.ToString("N0", CultureInfo.InvariantCulture)}"
+            : $"-€{Math.Abs(delta).ToString("N0", CultureInfo.InvariantCulture)}";
+
+    private static string FormatPercent(decimal percent) =>
+        percent > 0m
+            ? $"+{percent.ToString("0", CultureInfo.InvariantCulture)}%"
+            : $"{percent.ToString("0", CultureInfo.InvariantCulture)}%";
+
+    private static string Percent(decimal fraction) =>
+        $"{(fraction * 100m).ToString("0", CultureInfo.InvariantCulture)}%";
+
+    public void Dispose()
+    {
+        _loadCts?.Cancel();
+        _loadCts?.Dispose();
+    }
+}

@@ -66,35 +66,14 @@ public class InsightsService(
             return Result<CategoryTrendsDto>.Failure("The selected month cannot be in the future.", "INVALID_MONTH");
         }
 
-        var rangeStart = FirstDayOf(selectedKey - (LoadedMonths - 1));
-        var rangeEnd = FirstDayOf(selectedKey + 1).AddDays(-1);
-
         try
         {
-            await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
-
-            // Months before the user's first transaction have no history: they are "no data", not €0.
-            var firstDate = await context.Transactions
-                .AsNoTracking()
-                .Where(t => t.UserId == userId)
-                .OrderBy(t => t.Date)
-                .Select(t => (DateOnly?)t.Date)
-                .FirstOrDefaultAsync(cancellationToken);
-
-            var inRange = await context.Transactions
-                .AsNoTracking()
-                .Include(t => t.Category)
-                .Include(t => t.Subcategory)
-                .Where(t => t.UserId == userId && t.Date >= rangeStart && t.Date <= rangeEnd)
-                .ToListAsync(cancellationToken);
-
-            var period = await SpendingEntryBuilder.BuildAsync(
-                context, userId, inRange, rangeStart, rangeEnd, viewMode, loadCategories: true, cancellationToken);
+            var period = await LoadPeriodAsync(userId, selectedKey, viewMode, cancellationToken);
 
             var window = new Window(
                 SelectedKey: selectedKey,
                 CurrentKey: currentKey,
-                FirstDataKey: firstDate.HasValue ? MonthKey(firstDate.Value) : int.MaxValue,
+                FirstDataKey: period.FirstDataKey,
                 TableStartKey: selectedKey - monthCount + 1);
 
             var trends = BuildTrends(period.Entries, window, viewMode);
@@ -111,6 +90,265 @@ public class InsightsService(
                 "A database error occurred while loading category trends.",
                 "DATABASE_ERROR");
         }
+    }
+
+    public async Task<Result<InsightSignalsDto>> GetSignalsAsync(
+        string userId,
+        DateOnly? month = null,
+        DashboardViewMode viewMode = DashboardViewMode.TransactionGroups,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(userId))
+        {
+            return Result<InsightSignalsDto>.Failure("User ID cannot be empty.", "INVALID_USER_ID");
+        }
+
+        if (!Enum.IsDefined(viewMode))
+        {
+            return Result<InsightSignalsDto>.Failure("Unknown view mode.", "INVALID_VIEW_MODE");
+        }
+
+        var today = DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);
+        var currentKey = MonthKey(today);
+        // Default: the current month, evaluated "so far".
+        var selectedKey = month.HasValue ? MonthKey(month.Value) : currentKey;
+
+        if (selectedKey > currentKey)
+        {
+            return Result<InsightSignalsDto>.Failure("The selected month cannot be in the future.", "INVALID_MONTH");
+        }
+
+        try
+        {
+            var period = await LoadPeriodAsync(userId, selectedKey, viewMode, cancellationToken);
+
+            // Only the selected month's comparison with its baseline matters: a one-month table is enough.
+            var window = new Window(selectedKey, currentKey, period.FirstDataKey, TableStartKey: selectedKey);
+            var trends = BuildTrends(period.Entries, window, viewMode);
+            var inProgress = selectedKey == currentKey;
+
+            var categorySignals = FindCategorySignals(trends.Rows, allowDrops: !inProgress);
+            var unusual = FindUnusualTransactions(period.Transactions, selectedKey);
+
+            return Result<InsightSignalsDto>.Success(new InsightSignalsDto(
+                Month: FirstDayOf(selectedKey),
+                CurrentMonth: FirstDayOf(currentKey),
+                MonthInProgress: inProgress,
+                ViewMode: viewMode,
+                Spikes: categorySignals.Where(s => s.Kind == InsightSignalKind.CategorySpike).OrderByDescending(s => s.Impact).ToList(),
+                Drops: categorySignals.Where(s => s.Kind == InsightSignalKind.CategoryDrop).OrderByDescending(s => s.Impact).ToList(),
+                UnusualTransactions: unusual));
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Database error while building insight signals for user {UserId}", userId);
+            return Result<InsightSignalsDto>.Failure(
+                "A database error occurred while loading the outliers.",
+                "DATABASE_ERROR");
+        }
+    }
+
+    /// <param name="Transactions">The real transactions of the loaded months (with their categories).</param>
+    /// <param name="Entries">What spending analytics count, with the view mode applied.</param>
+    /// <param name="FirstDataKey">Month key of the user's first transaction; int.MaxValue without any.</param>
+    private sealed record LoadedPeriod(List<Transaction> Transactions, IReadOnlyList<Transaction> Entries, int FirstDataKey);
+
+    /// <summary>One load of the selected month and the 23 before it, shared by trends and signals.</summary>
+    private async Task<LoadedPeriod> LoadPeriodAsync(
+        string userId,
+        int selectedKey,
+        DashboardViewMode viewMode,
+        CancellationToken cancellationToken)
+    {
+        var rangeStart = FirstDayOf(selectedKey - (LoadedMonths - 1));
+        var rangeEnd = FirstDayOf(selectedKey + 1).AddDays(-1);
+
+        await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
+
+        // Months before the user's first transaction have no history: they are "no data", not €0.
+        var firstDate = await context.Transactions
+            .AsNoTracking()
+            .Where(t => t.UserId == userId)
+            .OrderBy(t => t.Date)
+            .Select(t => (DateOnly?)t.Date)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        var inRange = await context.Transactions
+            .AsNoTracking()
+            .Include(t => t.Category)
+            .Include(t => t.Subcategory)
+            .Where(t => t.UserId == userId && t.Date >= rangeStart && t.Date <= rangeEnd)
+            .ToListAsync(cancellationToken);
+
+        var period = await SpendingEntryBuilder.BuildAsync(
+            context, userId, inRange, rangeStart, rangeEnd, viewMode, loadCategories: true, cancellationToken);
+
+        return new LoadedPeriod(inRange, period.Entries, firstDate.HasValue ? MonthKey(firstDate.Value) : int.MaxValue);
+    }
+
+    /// <summary>
+    /// Spikes and drops of main categories and Uncategorized; a subcategory only when its main category has no signal
+    /// itself. The "General" row (no subcategory) is never a signal of its own.
+    /// </summary>
+    private static List<CategorySignalDto> FindCategorySignals(IEnumerable<CategoryTrendRowDto> rows, bool allowDrops)
+    {
+        var signals = new List<CategorySignalDto>();
+        foreach (var row in rows)
+        {
+            if (EvaluateCategory(row, row.Name, null, allowDrops) is { } mainSignal)
+            {
+                signals.Add(mainSignal);
+                continue;
+            }
+
+            foreach (var sub in row.Subcategories.Where(s => s.SubcategoryId.HasValue))
+            {
+                if (EvaluateCategory(sub, row.Name, sub.Name, allowDrops) is { } subSignal)
+                {
+                    signals.Add(subSignal);
+                }
+            }
+        }
+
+        return signals;
+    }
+
+    private static CategorySignalDto? EvaluateCategory(
+        CategoryTrendRowDto row,
+        string categoryName,
+        string? subcategoryName,
+        bool allowDrops)
+    {
+        if (row.Baseline is not { } baseline)
+        {
+            return null;
+        }
+
+        var amount = row.SelectedAmount;
+        var delta = amount - baseline;
+
+        InsightSignalKind? kind =
+            amount > baseline * InsightThresholds.SpikeRatio && delta >= InsightThresholds.MinCategoryDelta
+                ? InsightSignalKind.CategorySpike
+                : allowDrops && amount < baseline * InsightThresholds.DropRatio && -delta >= InsightThresholds.MinCategoryDelta
+                    ? InsightSignalKind.CategoryDrop
+                    : null;
+
+        return kind is { } k
+            ? new CategorySignalDto(
+                k,
+                row.CategoryId,
+                row.SubcategoryId,
+                categoryName,
+                subcategoryName,
+                row.ColorCode,
+                amount,
+                baseline,
+                delta,
+                row.DeltaPercent)
+            : null;
+    }
+
+    /// <summary>
+    /// Expenses of the selected month above 1.5 × the 90th percentile (and at least €50) of their comparison set: the
+    /// expenses of the same subcategory in the 12 months before, else of the main category, else none. Uncategorized
+    /// expenses are compared with the other uncategorized ones. Individual expenses in their own category, whatever
+    /// the view mode.
+    /// </summary>
+    private static List<UnusualTransactionSignalDto> FindUnusualTransactions(IEnumerable<Transaction> transactions, int selectedKey)
+    {
+        var expenses = transactions.Where(t => t.Type == TransactionType.Expense).ToList();
+        var historyStart = selectedKey - InsightThresholds.UnusualHistoryMonths;
+        var history = expenses
+            .Where(t => MonthKey(t.Date) >= historyStart && MonthKey(t.Date) < selectedKey)
+            .ToList();
+
+        var bySubcategory = history
+            .Where(t => t.CategoryId.HasValue && t.SubcategoryId.HasValue)
+            .GroupBy(t => t.SubcategoryId!.Value)
+            .ToDictionary(g => g.Key, g => g.Select(t => t.Amount).ToList());
+        var byCategory = history
+            .Where(t => t.CategoryId.HasValue)
+            .GroupBy(t => t.CategoryId!.Value)
+            .ToDictionary(g => g.Key, g => g.Select(t => t.Amount).ToList());
+        var uncategorized = history.Where(t => !t.CategoryId.HasValue).Select(t => t.Amount).ToList();
+
+        static bool Enough(List<decimal>? set) => set is { Count: >= InsightThresholds.MinUnusualHistoryCount };
+
+        var signals = new List<UnusualTransactionSignalDto>();
+        foreach (var expense in expenses.Where(t => MonthKey(t.Date) == selectedKey && t.Amount >= InsightThresholds.MinUnusualAmount))
+        {
+            List<decimal>? set;
+            var withSubcategory = false;
+            if (expense.CategoryId is not { } categoryId)
+            {
+                set = uncategorized;
+            }
+            else if (expense.SubcategoryId is { } subcategoryId && Enough(bySubcategory.GetValueOrDefault(subcategoryId)))
+            {
+                set = bySubcategory[subcategoryId];
+                withSubcategory = true;
+            }
+            else
+            {
+                set = byCategory.GetValueOrDefault(categoryId);
+            }
+
+            if (!Enough(set))
+            {
+                continue;
+            }
+
+            var threshold = decimal.Round(
+                Percentile(set!, InsightThresholds.UnusualPercentile) * InsightThresholds.UnusualPercentileMultiplier,
+                2,
+                MidpointRounding.AwayFromZero);
+            if (expense.Amount <= threshold)
+            {
+                continue;
+            }
+
+            var categoryName = expense.CategoryId.HasValue ? expense.Category?.Name ?? UnknownCategoryName : "Uncategorized";
+            var color = expense.CategoryId.HasValue
+                ? CategoryColorResolver.Resolve(expense.Category?.ColorCode, categoryName)
+                : CategoryColorResolver.UncategorizedColor;
+
+            signals.Add(new UnusualTransactionSignalDto(
+                TransactionId: expense.Id,
+                Date: expense.Date,
+                Description: expense.Description,
+                Amount: expense.Amount,
+                CategoryId: expense.CategoryId,
+                SubcategoryId: expense.CategoryId.HasValue ? expense.SubcategoryId : null,
+                CategoryName: categoryName,
+                SubcategoryName: expense.CategoryId.HasValue && expense.SubcategoryId.HasValue
+                    ? expense.Subcategory?.Name ?? UnknownCategoryName
+                    : null,
+                ColorCode: color,
+                UsualAmount: Median(set!),
+                ThresholdAmount: threshold,
+                ComparedCount: set!.Count,
+                ComparedWithSubcategory: withSubcategory));
+        }
+
+        return signals.OrderByDescending(s => s.Impact).ThenByDescending(s => s.Date).ToList();
+    }
+
+    /// <summary>Nearest-rank percentile (0 &lt; <paramref name="fraction"/> ≤ 1); 0 for an empty set.</summary>
+    public static decimal Percentile(IEnumerable<decimal> values, decimal fraction)
+    {
+        var sorted = values.Order().ToList();
+        if (sorted.Count == 0)
+        {
+            return 0m;
+        }
+
+        var rank = (int)Math.Ceiling(fraction * sorted.Count);
+        return sorted[Math.Clamp(rank, 1, sorted.Count) - 1];
     }
 
     private static CategoryTrendsDto BuildTrends(IReadOnlyList<Transaction> entries, Window window, DashboardViewMode viewMode)

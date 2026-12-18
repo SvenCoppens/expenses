@@ -18,4 +18,15 @@ public interface IInsightsService
         int monthCount = 12,
         DashboardViewMode viewMode = DashboardViewMode.TransactionGroups,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// What is unusual in <paramref name="month"/> (default: the current month, evaluated "so far"): categories far
+    /// above or below their normal spending and expenses far above what is usual in their category. Category signals
+    /// follow <paramref name="viewMode"/>; unusual transactions always look at individual expenses.
+    /// </summary>
+    Task<Result<InsightSignalsDto>> GetSignalsAsync(
+        string userId,
+        DateOnly? month = null,
+        DashboardViewMode viewMode = DashboardViewMode.TransactionGroups,
+        CancellationToken cancellationToken = default);
 }
