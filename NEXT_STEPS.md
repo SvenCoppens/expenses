@@ -8,7 +8,7 @@ Each spec is self-contained: background with file references, acceptance criteri
 
 | Order | Feature | Spec | Status |
 |---|---|---|---|
-| 1 | **[Security] Package update:** `Microsoft.AspNetCore.Identity.EntityFrameworkCore` 10.0.9 has advisory `GHSA-47j5-f64q-w7xc` (`NU1902`, moderate). Update to the latest 10.0.x patch together with all `Microsoft.AspNetCore.*` / `Microsoft.EntityFrameworkCore.*` packages so versions stay aligned; run the full test suite. | none needed | Planned |
+| 1 | **[Security] Package update:** `Microsoft.AspNetCore.Identity.EntityFrameworkCore` 10.0.9 has advisory `GHSA-47j5-f64q-w7xc` (`NU1902`, moderate). Update to the latest 10.0.x patch together with all `Microsoft.AspNetCore.*` / `Microsoft.EntityFrameworkCore.*` packages so versions stay aligned; run the full test suite. | none needed | Implemented (all six packages on 10.0.16); restore, build and tests pending |
 | 2 | **Fixed vs. variable costs:** a flag on main categories (e.g. Wonen, Verzekeringen, Abonnementen = fixed) so the dashboard and later analyses split fixed costs (renegotiate/cancel) from variable ones (control monthly). | Spec to write | Planned |
 | 3 | **Category trends & comparison page:** per category month by month; this month vs. its 6/12-month average, vs. the same month last year, and year vs. year; a category × month table with colour shading to spot drift. | Spec to write | Planned |
 | 4 | **Outliers & signals:** category spikes (e.g. > 40% above its 6-month median), unusually large transactions for a merchant/category, price increases on recurring payments, new merchants this month. | Spec to write | Planned |

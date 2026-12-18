@@ -9,7 +9,7 @@ To preserve context and maximize prompt efficiency, DO NOT preemptively load all
 - **Debug by reading and tracing the code.** Don't probe or seed the database with ad-hoc scripts unless the user asks.
 
 ## Project Overview
-- **Tech Stack**: C# 13 / .NET 10.0, ASP.NET Core Blazor Web App (`InteractiveServer` render mode), Entity Framework Core 10.0.9 (SQLite at `Data/app.db`), ASP.NET Core Identity with Passkey support.
+- **Tech Stack**: C# 13 / .NET 10.0, ASP.NET Core Blazor Web App (`InteractiveServer` render mode), Entity Framework Core 10.0.16 (SQLite at `Data/app.db`), ASP.NET Core Identity with Passkey support.
 - **Domain Purpose**: Personal Expense Tracker supporting multi-channel ingestion (Screenshots/Vision OCR, Bank API JSON, and CSV bank statements), duplicate detection & filtering engine, and an extensible category hierarchy (developer-seeded and user-managed).
 - **Core Patterns**: Layered Architecture (`Components/` -> `Services/` -> `Models/` -> `Data/`), Explicit `Result<T>` pattern, Strategy/Pipeline pattern for transaction parsers, `IDbContextFactory` for Blazor Server concurrency safety.
 - **Build Commands**:
