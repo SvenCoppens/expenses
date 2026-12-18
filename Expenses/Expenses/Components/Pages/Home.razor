@@ -135,6 +135,17 @@
                             }
                         </div>
                         <div class="h4 text-danger mb-1" data-testid="kpi-total-expenses">@FormatOutflow(_summary.TotalExpenses)</div>
+                        @if (_summary.EssentialExpenses != 0m || _summary.DiscretionaryExpenses != 0m)
+                        {
+                            // Shares only make sense of a positive total (refund-heavy periods can make a part negative).
+                            var showShares = _summary.TotalExpenses > 0m;
+                            <div class="small text-muted" data-testid="kpi-necessity-split"
+                                 title="Essential: you have to pay it without big life changes. Discretionary: you can cut it.">
+                                <span data-testid="kpi-essential">Essential @FormatSpend(_summary.EssentialExpenses)@(showShares ? $" ({ShareOf(_summary.EssentialExpenses, _summary.TotalExpenses)})" : "")</span>
+                                ·
+                                <span data-testid="kpi-discretionary">Discretionary @FormatSpend(_summary.DiscretionaryExpenses)@(showShares ? $" ({ShareOf(_summary.DiscretionaryExpenses, _summary.TotalExpenses)})" : "")</span>
+                            </div>
+                        }
                         @if (_summary.RefundCount > 0)
                         {
                             <div class="small text-muted" data-testid="kpi-refunds">
@@ -276,6 +287,16 @@
                                                         <span class="category-dot" style="background-color: @cat.ColorCode;"></span>
                                                         <span class="fw-semibold">@cat.CategoryName</span>
                                                         <span class="badge bg-light text-secondary border">@cat.TransactionCount</span>
+                                                        @if (cat.NecessityBadge == NecessityBadge.Essential)
+                                                        {
+                                                            <span class="badge bg-info text-dark" data-testid="necessity-badge-@cat.CategoryName">Essential</span>
+                                                        }
+                                                        else if (cat.NecessityBadge == NecessityBadge.Mixed)
+                                                        {
+                                                            <span class="badge bg-light text-dark border"
+                                                                  title="Essential @FormatSpend(cat.EssentialAmount) · Discretionary @FormatSpend(cat.DiscretionaryAmount)"
+                                                                  data-testid="necessity-badge-@cat.CategoryName">Mixed</span>
+                                                        }
                                                     </div>
                                                     <div class="text-end">
                                                         <span class="fw-bold">@FormatCurrency(cat.TotalAmount)</span>
@@ -328,6 +349,10 @@
                                                                         <span class="fw-medium">@sub.SubcategoryName</span>
                                                                     }
                                                                     <span class="text-muted ms-1">(@sub.TransactionCount)</span>
+                                                                    @if (cat.NecessityBadge == NecessityBadge.Mixed && sub.EffectiveNecessity == SpendingNecessity.Essential)
+                                                                    {
+                                                                        <span class="badge bg-info text-dark ms-1" data-testid="sub-necessity-badge-@sub.SubcategoryName">Essential</span>
+                                                                    }
                                                                     @if (sub.RefundSurplus > 0m)
                                                                     {
                                                                         <span class="text-warning-emphasis ms-1">refunds exceeded spending by @FormatCurrency(sub.RefundSurplus)</span>
@@ -410,6 +435,12 @@
                                                 </div>
                                                 <span class="trend-amount text-muted">@(trend.Expenses < 0m ? FormatOutflow(trend.Expenses) : FormatCurrency(trend.Expenses))</span>
                                             </div>
+                                            @if (trend.EssentialExpenses != 0m || trend.DiscretionaryExpenses != 0m)
+                                            {
+                                                <div class="small text-muted text-end" data-testid="trend-necessity-split-@trend.Label">
+                                                    Essential @FormatSpend(trend.EssentialExpenses) · Discretionary @FormatSpend(trend.DiscretionaryExpenses)
+                                                </div>
+                                            }
                                         </div>
                                     }
                                 </div>
@@ -767,6 +798,13 @@
 
     // An expense total shown as an outflow ("-€x"); a negative net (refunds exceed expenses) shows as "+€x".
     private static string FormatOutflow(decimal amount) => FormatSignedCurrency(-amount);
+
+    // A spending amount: "€x", or "+€x" when refunds made it negative (same convention as the trends list).
+    private static string FormatSpend(decimal amount) =>
+        amount < 0m ? FormatOutflow(amount) : FormatCurrency(amount);
+
+    private static string ShareOf(decimal part, decimal total) =>
+        $"{decimal.Round(part / total * 100m, 0, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture)}%";
 
     private static string FormatSignedCurrency(decimal amount) =>
         amount >= 0m

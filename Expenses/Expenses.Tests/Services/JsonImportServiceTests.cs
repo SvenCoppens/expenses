@@ -111,6 +111,8 @@ public class JsonImportServiceTests : IClassFixture<SqliteTestDbFixture>
         {
             var categories = await ctx.Categories.Where(c => c.UserId == userId).ToListAsync();
             categories.Should().HaveCount(3);
+            categories.Where(c => c.ParentCategoryId == null).Should().OnlyContain(c => c.Necessity == SpendingNecessity.Discretionary);
+            categories.Where(c => c.ParentCategoryId != null).Should().OnlyContain(c => c.Necessity == null, "created subcategories inherit");
 
             var transactions = await ctx.Transactions.Where(t => t.UserId == userId).ToListAsync();
             transactions.Should().HaveCount(2);

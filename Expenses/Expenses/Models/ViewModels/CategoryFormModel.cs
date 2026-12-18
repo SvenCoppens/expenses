@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using Expenses.Models.DTOs;
+using Expenses.Models.Enums;
 
 namespace Expenses.Models.ViewModels;
 
@@ -20,16 +21,21 @@ public class CategoryFormModel
 
     public int DisplayOrder { get; set; }
 
+    // Main category: Essential/Discretionary. Subcategory: null = inherit from its main category.
+    public SpendingNecessity? Necessity { get; set; }
+
     public CreateCategoryRequest ToCreateRequest() => new(
         Name: Name.Trim(),
         ParentCategoryId: ParentCategoryId,
         ColorCode: ColorCode,
         Icon: Icon,
-        DisplayOrder: DisplayOrder
+        DisplayOrder: DisplayOrder,
+        Necessity: Necessity
     );
 
     public UpdateCategoryRequest ToUpdateRequest() => new(
         Name: Name.Trim(),
+        Necessity: Necessity,
         ParentCategoryId: ParentCategoryId,
         ColorCode: ColorCode,
         Icon: Icon,
@@ -43,6 +49,7 @@ public class CategoryFormModel
         ParentCategoryId = dto.ParentCategoryId,
         ColorCode = dto.ColorCode,
         Icon = dto.Icon,
-        DisplayOrder = dto.DisplayOrder
+        DisplayOrder = dto.DisplayOrder,
+        Necessity = dto.Necessity
     };
 }

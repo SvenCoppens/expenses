@@ -3,6 +3,7 @@ using Bunit;
 using Expenses.Common;
 using Expenses.Components.Pages;
 using Expenses.Models.DTOs;
+using Expenses.Models.Enums;
 using Expenses.Models.ViewModels;
 using Expenses.Tests.Fixtures;
 using FluentAssertions;
@@ -568,5 +569,91 @@ public sealed class CategoriesPageTests : BunitTestContext
         // Assert
         cut.WaitForAssertion(() =>
             cut.Find(".alert-danger").TextContent.Should().Contain("already has a subcategory named 'Frieten'"));
+    }
+
+    private (CategoryDto Housing, CategoryDto Rent, CategoryDto Furniture, CategoryDto Hobbies) ArrangeNecessityScenario()
+    {
+        var housingId = Guid.NewGuid();
+        var rent = new CategoryDto(Guid.NewGuid(), "Rent", housingId, null, null, 1, [], null, SpendingNecessity.Essential);
+        var furniture = new CategoryDto(Guid.NewGuid(), "Furniture", housingId, null, null, 2, [],
+            SpendingNecessity.Discretionary, SpendingNecessity.Discretionary);
+        var housing = new CategoryDto(housingId, "Housing", null, "#3B82F6", null, 1, [rent, furniture],
+            SpendingNecessity.Essential, SpendingNecessity.Essential);
+        var hobbies = new CategoryDto(Guid.NewGuid(), "Hobbies", null, "#F59E0B", null, 2, [],
+            SpendingNecessity.Discretionary, SpendingNecessity.Discretionary);
+
+        MockCategoryService.GetCategoriesAsync(DefaultUserId, Arg.Any<CancellationToken>())
+            .Returns(Result<IReadOnlyList<CategoryDto>>.Success([housing, hobbies]));
+
+        return (housing, rent, furniture, hobbies);
+    }
+
+    [Fact]
+    public void Categories_Necessity_ShowsEssentialBadgeAndOnlyDifferingSubcategoryOverrides()
+    {
+        // Arrange
+        ArrangeNecessityScenario();
+
+        // Act
+        var cut = RenderComponent<Categories>();
+
+        // Assert
+        cut.FindAll("[data-testid='essential-badge-Housing']").Should().ContainSingle();
+        cut.FindAll("[data-testid='essential-badge-Hobbies']").Should().BeEmpty();
+        cut.Find("[data-testid='necessity-override-Furniture']").TextContent.Trim().Should().Be("Discretionary");
+        cut.FindAll("[data-testid='necessity-override-Rent']").Should().BeEmpty("Rent inherits");
+        cut.Find("[data-testid='toggle-necessity-Housing']").TextContent.Trim().Should().Be("Mark discretionary");
+        cut.Find("[data-testid='toggle-necessity-Hobbies']").TextContent.Trim().Should().Be("Mark essential");
+    }
+
+    [Fact]
+    public async Task Categories_ToggleNecessity_UpdatesMainCategoryAndReloads()
+    {
+        // Arrange
+        var (_, _, _, hobbies) = ArrangeNecessityScenario();
+        MockCategoryService.UpdateCategoryAsync(DefaultUserId, hobbies.Id, Arg.Any<UpdateCategoryRequest>(), Arg.Any<CancellationToken>())
+            .Returns(Result<CategoryDto>.Success(hobbies with { Necessity = SpendingNecessity.Essential, EffectiveNecessity = SpendingNecessity.Essential }));
+        var cut = RenderComponent<Categories>();
+
+        // Act
+        await cut.Find("[data-testid='toggle-necessity-Hobbies']").ClickAsync(new());
+
+        // Assert
+        await MockCategoryService.Received(1).UpdateCategoryAsync(
+            DefaultUserId,
+            hobbies.Id,
+            Arg.Is<UpdateCategoryRequest>(r => r.Necessity == SpendingNecessity.Essential && r.Name == "Hobbies" && r.ParentCategoryId == null),
+            Arg.Any<CancellationToken>());
+        await MockCategoryService.Received(2).GetCategoriesAsync(DefaultUserId, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public void Categories_EditSubcategoryDialog_OffersInheritWithMainCategoryValue()
+    {
+        // Arrange
+        ArrangeNecessityScenario();
+        var cut = RenderComponent<Categories>();
+
+        // Act: edit Rent (the first ✎ button inside the Housing card belongs to Rent).
+        cut.FindAll("button[title='Edit']").First().Click();
+
+        // Assert
+        var options = cut.FindAll("[data-testid='category-necessity-select'] option").Select(o => o.TextContent.Trim()).ToList();
+        options.Should().Equal("Inherit (Essential)", "Essential", "Discretionary");
+    }
+
+    [Fact]
+    public void Categories_AddParentDialog_OffersOnlyEssentialAndDiscretionary()
+    {
+        // Arrange
+        ArrangeNecessityScenario();
+        var cut = RenderComponent<Categories>();
+
+        // Act
+        cut.FindAll("button").First(b => b.TextContent.Contains("Add Parent Category", StringComparison.OrdinalIgnoreCase)).Click();
+
+        // Assert
+        var options = cut.FindAll("[data-testid='category-necessity-select'] option").Select(o => o.TextContent.Trim()).ToList();
+        options.Should().Equal("Essential", "Discretionary");
     }
 }

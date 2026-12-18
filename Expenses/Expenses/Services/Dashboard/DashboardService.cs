@@ -4,6 +4,7 @@ using Expenses.Data;
 using Expenses.Models.DTOs;
 using Expenses.Models.Entities;
 using Expenses.Models.Enums;
+using Expenses.Services.Categories;
 using Expenses.Services.TransactionGroups;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -104,6 +105,8 @@ public class DashboardService(
 
             // Not clamped: a period with more refunds than expenses has negative net spending.
             var totalExpenses = spending.Sum(t => t.Type.SpendAmount(t.Amount));
+            var essentialExpenses = EssentialSpend(spending);
+            var discretionaryExpenses = totalExpenses - essentialExpenses;
 
             var totalTransfers = transactions
                 .Where(t => t.Type == TransactionType.Transfer)
@@ -194,7 +197,9 @@ public class DashboardService(
                 TotalRefunds: totalRefunds,
                 RefundCount: refundTransactions.Count,
                 ViewMode: viewMode,
-                TransactionGroupsBeyondPeriodCount: period.GroupsBeyondPeriodCount
+                TransactionGroupsBeyondPeriodCount: period.GroupsBeyondPeriodCount,
+                EssentialExpenses: essentialExpenses,
+                DiscretionaryExpenses: discretionaryExpenses
             );
 
             return Result<DashboardSummaryDto>.Success(summary);
@@ -383,6 +388,9 @@ public class DashboardService(
             .Select(g =>
             {
                 var parentNet = g.Sum(t => t.Type.SpendAmount(t.Amount));
+                var essentialNet = EssentialSpend(g);
+                var hasEssential = g.Any(t => NecessityOf(t) == SpendingNecessity.Essential);
+                var hasDiscretionary = g.Any(t => NecessityOf(t) == SpendingNecessity.Discretionary);
 
                 var subGroups = g
                     .GroupBy(t => new
@@ -397,7 +405,9 @@ public class DashboardService(
                     {
                         sg.Key,
                         Net = sg.Sum(t => t.Type.SpendAmount(t.Amount)),
-                        Count = sg.Count()
+                        Count = sg.Count(),
+                        // Every entry of a subgroup has the same main category and subcategory.
+                        Necessity = NecessityOf(sg.First())
                     })
                     .ToList();
 
@@ -407,7 +417,12 @@ public class DashboardService(
                     Net = parentNet,
                     Total = Math.Max(0m, parentNet),
                     Count = g.Count(),
-                    SubGroups = subGroups
+                    SubGroups = subGroups,
+                    EssentialNet = essentialNet,
+                    DiscretionaryNet = parentNet - essentialNet,
+                    Badge = hasEssential
+                        ? hasDiscretionary ? NecessityBadge.Mixed : NecessityBadge.Essential
+                        : NecessityBadge.None
                 };
             })
             .ToList();
@@ -435,7 +450,8 @@ public class DashboardService(
                             PercentageOfParent: Percent(subTotal, subBase),
                             PercentageOfTotalExpenses: Percent(subTotal, breakdownBase),
                             TransactionCount: s.Count,
-                            RefundSurplus: Math.Max(0m, -s.Net)
+                            RefundSurplus: Math.Max(0m, -s.Net),
+                            EffectiveNecessity: s.Necessity
                         );
                     })
                     .OrderByDescending(s => s.TotalAmount)
@@ -451,13 +467,28 @@ public class DashboardService(
                     MonthlyAverage: monthlyAvg,
                     TransactionCount: p.Count,
                     Subcategories: subcategories,
-                    RefundSurplus: Math.Max(0m, -p.Net)
+                    RefundSurplus: Math.Max(0m, -p.Net),
+                    EssentialAmount: p.EssentialNet,
+                    DiscretionaryAmount: p.DiscretionaryNet,
+                    NecessityBadge: p.Badge
                 );
             })
             .OrderByDescending(c => c.TotalAmount)
             .ThenBy(c => c.CategoryName, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
+
+    /// <summary>Uncategorized spending is discretionary; otherwise the entry's (sub)category decides.</summary>
+    private static SpendingNecessity NecessityOf(Transaction t) =>
+        t.CategoryId.HasValue
+            ? SpendingNecessityResolver.Resolve(t.Category, t.Subcategory)
+            : SpendingNecessityResolver.Default;
+
+    /// <summary>Net essential spend (expenses minus refunds) of the entries; income and transfers count 0.</summary>
+    private static decimal EssentialSpend(IEnumerable<Transaction> entries) =>
+        entries
+            .Where(t => NecessityOf(t) == SpendingNecessity.Essential)
+            .Sum(t => t.Type.SpendAmount(t.Amount));
 
     private static decimal Percent(decimal part, decimal whole) =>
         whole > 0m
@@ -479,6 +510,7 @@ public class DashboardService(
             {
                 var income = g.Where(t => t.Type == TransactionType.Income).Sum(t => t.Amount);
                 var expenses = g.Sum(t => t.Type.SpendAmount(t.Amount));
+                var essential = EssentialSpend(g);
                 var label = new DateOnly(g.Key.Year, g.Key.Month, 1)
                     .ToString("MMM yyyy", CultureInfo.InvariantCulture);
 
@@ -488,7 +520,9 @@ public class DashboardService(
                     Label: label,
                     Income: income,
                     Expenses: expenses,
-                    Saved: income - expenses
+                    Saved: income - expenses,
+                    EssentialExpenses: essential,
+                    DiscretionaryExpenses: expenses - essential
                 );
             })
             .ToList();

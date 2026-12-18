@@ -72,8 +72,9 @@ public class CategoryTransferService(
                     subcategoriesByParent[c.Id]
                         .OrderBy(s => s.DisplayOrder)
                         .ThenBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
-                        .Select(s => new SubcategoryTransferItem(s.Name, s.ColorCode, s.Icon, s.DisplayOrder))
-                        .ToList()))
+                        .Select(s => new SubcategoryTransferItem(s.Name, s.ColorCode, s.Icon, s.DisplayOrder, s.Necessity))
+                        .ToList(),
+                    c.Necessity ?? SpendingNecessityResolver.Default))
                 .ToList();
 
             List<CategoryRuleTransferItem> ruleItems = rules
@@ -208,6 +209,7 @@ public class CategoryTransferService(
                 var name = item.Name.Trim();
                 if (parentsByName.TryGetValue(name, out var parent))
                 {
+                    // A matched category keeps its own values (colour, icon, essential/discretionary).
                     categoriesMatched++;
                 }
                 else
@@ -218,7 +220,8 @@ public class CategoryTransferService(
                         Name = name,
                         ColorCode = NullIfBlank(item.ColorCode),
                         Icon = NullIfBlank(item.Icon),
-                        DisplayOrder = nextTopDisplayOrder++
+                        DisplayOrder = nextTopDisplayOrder++,
+                        Necessity = DefinedOrNull(item.Necessity) ?? SpendingNecessityResolver.Default
                     };
                     context.Categories.Add(parent);
                     parentsByName[name] = parent;
@@ -241,7 +244,8 @@ public class CategoryTransferService(
                         ParentCategoryId = parent.Id,
                         ColorCode = NullIfBlank(subItem.ColorCode),
                         Icon = NullIfBlank(subItem.Icon),
-                        DisplayOrder = subMap.Values.Select(s => s.DisplayOrder).DefaultIfEmpty(0).Max() + 1
+                        DisplayOrder = subMap.Values.Select(s => s.DisplayOrder).DefaultIfEmpty(0).Max() + 1,
+                        Necessity = DefinedOrNull(subItem.Necessity)
                     };
                     context.Categories.Add(sub);
                     subMap[subName] = sub;
@@ -511,4 +515,8 @@ public class CategoryTransferService(
 
     private static string? NullIfBlank(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    // A number outside the enum (hand-edited file) is treated as missing.
+    private static SpendingNecessity? DefinedOrNull(SpendingNecessity? value) =>
+        value is { } v && Enum.IsDefined(v) ? v : null;
 }

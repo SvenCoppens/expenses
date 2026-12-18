@@ -32,7 +32,11 @@ public sealed record DashboardSummaryDto(
     int RefundCount = 0,
     DashboardViewMode ViewMode = DashboardViewMode.TransactionGroups,
     // Groups with members both inside and outside the period: their totals differ between the two views.
-    int TransactionGroupsBeyondPeriodCount = 0
+    int TransactionGroupsBeyondPeriodCount = 0,
+    // Net spend split by SpendingNecessityResolver; EssentialExpenses + DiscretionaryExpenses = TotalExpenses.
+    // Uncategorized spending is discretionary.
+    decimal EssentialExpenses = 0m,
+    decimal DiscretionaryExpenses = 0m
 );
 
 public sealed record PeriodComparisonDto(
@@ -54,7 +58,11 @@ public sealed record CategorySpendingDto(
     int TransactionCount,
     IReadOnlyList<SubcategorySpendingDto> Subcategories,
     // Amount by which refunds exceeded spending in the period. TotalAmount is clamped at 0 when this is > 0.
-    decimal RefundSurplus = 0m
+    decimal RefundSurplus = 0m,
+    // Net (not clamped) essential and discretionary parts of this category's spending.
+    decimal EssentialAmount = 0m,
+    decimal DiscretionaryAmount = 0m,
+    NecessityBadge NecessityBadge = NecessityBadge.None
 );
 
 public sealed record SubcategorySpendingDto(
@@ -65,7 +73,9 @@ public sealed record SubcategorySpendingDto(
     decimal PercentageOfParent,
     decimal PercentageOfTotalExpenses,
     int TransactionCount,
-    decimal RefundSurplus = 0m
+    decimal RefundSurplus = 0m,
+    // The "General" row (no subcategory) uses its main category's value.
+    SpendingNecessity EffectiveNecessity = SpendingNecessity.Discretionary
 );
 
 public sealed record MonthlyTrendDto(
@@ -74,7 +84,10 @@ public sealed record MonthlyTrendDto(
     string Label,
     decimal Income,
     decimal Expenses,
-    decimal Saved
+    decimal Saved,
+    // EssentialExpenses + DiscretionaryExpenses = Expenses.
+    decimal EssentialExpenses = 0m,
+    decimal DiscretionaryExpenses = 0m
 );
 
 public sealed record MerchantSpendingDto(

@@ -19,14 +19,18 @@ public sealed record CategoryTransferItem(
     string? ColorCode,
     string? Icon,
     int DisplayOrder,
-    IReadOnlyList<SubcategoryTransferItem> Subcategories
+    IReadOnlyList<SubcategoryTransferItem> Subcategories,
+    // Always written on export. Missing in older files: those import as Discretionary.
+    SpendingNecessity? Necessity = null
 );
 
 public sealed record SubcategoryTransferItem(
     string Name,
     string? ColorCode,
     string? Icon,
-    int DisplayOrder
+    int DisplayOrder,
+    // Null = inherit from the main category (also for older files without the property).
+    SpendingNecessity? Necessity = null
 );
 
 public sealed record CategoryRuleTransferItem(

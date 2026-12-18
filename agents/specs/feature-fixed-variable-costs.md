@@ -1,6 +1,6 @@
 # Feature: Essential vs. Discretionary Spending - Architecture Plan
 
-Status: **Planned** (spec revised 2026-12-18, not started)
+Status: **Done** (2026-12-18: build and full test suite green. The migration `20261218200000_AddCategoryNecessity` was written by hand, without a target model.)
 
 > File name kept from the first version of this spec ("fixed vs. variable costs"); the feature itself is essential vs. discretionary.
 
@@ -44,19 +44,19 @@ As a user who wants to know where I can save money, I want each cost marked as *
 
 ### Acceptance Criteria
 
-- [ ] Enum `SpendingNecessity` and nullable `Category.Necessity`; migration adds the column and sets every existing main category to `Discretionary` (0), every subcategory to null.
-- [ ] `SpendingNecessityResolver` (static, in `Services/Categories/`) used by every consumer; no other code compares `Necessity` values on categories directly.
-- [ ] `CategoryService`: create/update accept the value (main: `Essential`/`Discretionary`; subcategory: `Essential`/`Discretionary`/null); a main category stored as null is impossible. Parent changes and both move operations follow the table above.
-- [ ] CSV import, JSON import and category transfer import set `Discretionary` on the main categories they create.
-- [ ] `CategoryDto` carries `Necessity` (raw) and `EffectiveNecessity` (resolved), also for its subcategories. `CategoryFormModel` carries the value through `FromDto` / `ToCreateRequest` / `ToUpdateRequest`.
-- [ ] `Categories.razor`: an Essential/Discretionary toggle per main category; a select per subcategory "Inherit (Essential)" / "Essential" / "Discretionary", showing what "inherit" currently means. An "Essential" badge in the category list.
-- [ ] `DashboardService` / DTOs, both view modes:
+- [x] Enum `SpendingNecessity` and nullable `Category.Necessity`; migration adds the column and sets every existing main category to `Discretionary` (0), every subcategory to null.
+- [x] `SpendingNecessityResolver` (static, in `Services/Categories/`) used by every consumer; no other code compares `Necessity` values on categories directly.
+- [x] `CategoryService`: create/update accept the value (main: `Essential`/`Discretionary`; subcategory: `Essential`/`Discretionary`/null); a main category stored as null is impossible. Parent changes and both move operations follow the table above.
+- [x] CSV import, JSON import and category transfer import set `Discretionary` on the main categories they create.
+- [x] `CategoryDto` carries `Necessity` (raw) and `EffectiveNecessity` (resolved), also for its subcategories. `CategoryFormModel` carries the value through `FromDto` / `ToCreateRequest` / `ToUpdateRequest`.
+- [x] `Categories.razor`: an Essential/Discretionary toggle per main category (inline "Mark essential / Mark discretionary" button, plus a select in the edit dialog); a select per subcategory "Inherit (Essential)" / "Essential" / "Discretionary", showing what "inherit" currently means. An "Essential" badge in the category list; a subcategory shows a badge only when its override differs from its main category.
+- [x] `DashboardService` / DTOs, both view modes:
   - `DashboardSummaryDto`: `EssentialExpenses` and `DiscretionaryExpenses` (net, sum = `TotalExpenses`).
   - `MonthlyTrendDto`: `EssentialExpenses` / `DiscretionaryExpenses`.
-  - `CategorySpendingDto`: `EssentialAmount`, `DiscretionaryAmount` (net) and `NecessityBadge` (`Discretionary` / `Essential` / `Mixed`, new enum `NecessityBadge` or equivalent).
+  - `CategorySpendingDto`: `EssentialAmount`, `DiscretionaryAmount` (net) and `NecessityBadge` (enum `NecessityBadge { None, Essential, Mixed }`).
   - `SubcategorySpendingDto`: `EffectiveNecessity`.
-- [ ] `Home.razor`: the expenses KPI shows "Essential €X · Discretionary €Y" (with each share when total > 0); the category breakdown shows the badge; the monthly trends list shows both parts.
-- [ ] `CategoryTransferService` / `CategoryTransferDtos`: `necessity` on `CategoryTransferItem` (non-null on export) and `SubcategoryTransferItem` (nullable), import rules as above.
+- [x] `Home.razor`: the expenses KPI shows "Essential €X · Discretionary €Y" (with each share when total > 0); the category breakdown shows the badge; the monthly trends list shows both parts.
+- [x] `CategoryTransferService` / `CategoryTransferDtos`: `necessity` on `CategoryTransferItem` (non-null on export) and `SubcategoryTransferItem` (nullable), import rules as above.
 
 ### Non-Functional Requirements
 

@@ -316,6 +316,91 @@ public sealed class DashboardTests : BunitTestContext
     }
 
     [Fact]
+    public void Dashboard_EssentialDiscretionarySplit_ShowsKpiSharesBadgesAndTrendSplit()
+    {
+        // Arrange: Food is mixed (Groceries essential, Restaurants not), Housing all essential.
+        var sample = CreateSampleSummary();
+        var food = sample.CategoryBreakdown[0] with
+        {
+            EssentialAmount = 420m,
+            DiscretionaryAmount = 180m,
+            NecessityBadge = NecessityBadge.Mixed,
+            Subcategories =
+            [
+                sample.CategoryBreakdown[0].Subcategories[0] with { EffectiveNecessity = SpendingNecessity.Essential },
+                sample.CategoryBreakdown[0].Subcategories[1] with { EffectiveNecessity = SpendingNecessity.Discretionary }
+            ]
+        };
+        var housing = sample.CategoryBreakdown[1] with
+        {
+            EssentialAmount = 400m,
+            NecessityBadge = NecessityBadge.Essential
+        };
+        var summary = sample with
+        {
+            EssentialExpenses = 820m,
+            DiscretionaryExpenses = 180m,
+            CategoryBreakdown = [food, housing],
+            MonthlyTrends = [sample.MonthlyTrends[0] with { EssentialExpenses = 820m, DiscretionaryExpenses = 180m }]
+        };
+        MockDashboardService
+            .GetDashboardSummaryAsync(DefaultUserId, Arg.Any<DateOnly?>(), Arg.Any<DateOnly?>(), Arg.Any<DashboardViewMode>(), Arg.Any<CancellationToken>())
+            .Returns(Result<DashboardSummaryDto>.Success(summary));
+
+        // Act
+        var cut = RenderComponent<Home>();
+        cut.Find("[data-testid='category-row-Food']").Click();
+
+        // Assert
+        cut.Find("[data-testid='kpi-essential']").TextContent.Should().Contain("€820.00").And.Contain("(82%)");
+        cut.Find("[data-testid='kpi-discretionary']").TextContent.Should().Contain("€180.00").And.Contain("(18%)");
+        cut.Find("[data-testid='necessity-badge-Food']").TextContent.Should().Be("Mixed");
+        cut.Find("[data-testid='necessity-badge-Housing']").TextContent.Should().Be("Essential");
+        cut.FindAll("[data-testid='sub-necessity-badge-Groceries']").Should().ContainSingle();
+        cut.FindAll("[data-testid='sub-necessity-badge-Restaurants']").Should().BeEmpty();
+        cut.Find("[data-testid='monthly-trends-list']").TextContent.Should().Contain("Essential €820.00 · Discretionary €180.00");
+    }
+
+    [Fact]
+    public void Dashboard_EssentialDiscretionarySplit_HidesSharesWhenTotalIsNotPositive()
+    {
+        // Arrange: refunds made net spending negative.
+        var summary = CreateSampleSummary() with
+        {
+            TotalExpenses = -100m,
+            EssentialExpenses = 50m,
+            DiscretionaryExpenses = -150m
+        };
+        MockDashboardService
+            .GetDashboardSummaryAsync(DefaultUserId, Arg.Any<DateOnly?>(), Arg.Any<DateOnly?>(), Arg.Any<DashboardViewMode>(), Arg.Any<CancellationToken>())
+            .Returns(Result<DashboardSummaryDto>.Success(summary));
+
+        // Act
+        var cut = RenderComponent<Home>();
+
+        // Assert
+        var split = cut.Find("[data-testid='kpi-necessity-split']").TextContent;
+        split.Should().Contain("Essential €50.00").And.Contain("Discretionary +€150.00");
+        split.Should().NotContain("%");
+    }
+
+    [Fact]
+    public void Dashboard_SplitAtZero_HidesEssentialDiscretionarySplitAndBadges()
+    {
+        // Arrange: the sample summary leaves both parts at 0 and no badges set.
+        MockDashboardService
+            .GetDashboardSummaryAsync(DefaultUserId, Arg.Any<DateOnly?>(), Arg.Any<DateOnly?>(), Arg.Any<DashboardViewMode>(), Arg.Any<CancellationToken>())
+            .Returns(Result<DashboardSummaryDto>.Success(CreateSampleSummary()));
+
+        // Act
+        var cut = RenderComponent<Home>();
+
+        // Assert
+        cut.FindAll("[data-testid='kpi-necessity-split']").Should().BeEmpty();
+        cut.FindAll("[data-testid^='necessity-badge-']").Should().BeEmpty();
+    }
+
+    [Fact]
     public void Dashboard_ViewSwitch_DefaultsToTransactionGroupsAndReloadsInItemsView()
     {
         MockDashboardService

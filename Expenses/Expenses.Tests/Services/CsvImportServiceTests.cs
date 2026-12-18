@@ -119,6 +119,7 @@ public class CsvImportServiceTests : IClassFixture<SqliteTestDbFixture>
         await using var verifyCtx = await _fixture.Factory.CreateDbContextAsync();
         var categories = await verifyCtx.Categories.Where(c => c.UserId == userId).ToListAsync();
         categories.Should().HaveCount(2);
+        categories.Single(c => c.Id != existingHomeId).Necessity.Should().Be(SpendingNecessity.Discretionary, "a created main category always carries a value");
 
         var transactions = await verifyCtx.Transactions.Where(t => t.UserId == userId).ToListAsync();
         transactions.Should().HaveCount(2);

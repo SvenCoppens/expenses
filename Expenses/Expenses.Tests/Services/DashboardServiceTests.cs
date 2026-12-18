@@ -40,7 +40,8 @@ public sealed class DashboardServiceTests : IDisposable
         string userId,
         string name,
         Guid? parentId = null,
-        string? colorCode = null)
+        string? colorCode = null,
+        SpendingNecessity? necessity = null)
     {
         await using var ctx = await _fixture.CreateContextAsync();
         var cat = new Category
@@ -48,7 +49,8 @@ public sealed class DashboardServiceTests : IDisposable
             UserId = userId,
             Name = name,
             ParentCategoryId = parentId,
-            ColorCode = colorCode
+            ColorCode = colorCode,
+            Necessity = necessity
         };
         ctx.Categories.Add(cat);
         await ctx.SaveChangesAsync();
@@ -595,6 +597,135 @@ public sealed class DashboardServiceTests : IDisposable
         groups.Value!.TotalExpenses.Should().Be(420m);
         items.Value!.TotalExpenses.Should().Be(groups.Value.TotalExpenses);
         items.Value.TotalIncome.Should().Be(groups.Value.TotalIncome);
+    }
+
+    #endregion
+
+    #region Essential vs. discretionary
+
+    [Fact]
+    public async Task GetDashboardSummaryAsync_NothingMarkedEssential_AllSpendingIsDiscretionary()
+    {
+        // Arrange
+        var userId = await SeedUserAsync();
+        var food = await SeedCategoryAsync(userId, "Food");
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 3), 120m, "Colruyt", TransactionType.Expense, food.Id);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 4), 30m, "Unknown", TransactionType.Expense);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 5), 2000m, "Salary", TransactionType.Income);
+
+        // Act
+        var result = await _sut.GetDashboardSummaryAsync(userId);
+
+        // Assert
+        result.Value!.EssentialExpenses.Should().Be(0m);
+        result.Value.DiscretionaryExpenses.Should().Be(result.Value.TotalExpenses).And.Be(150m);
+        result.Value.CategoryBreakdown.Should().OnlyContain(c => c.NecessityBadge == NecessityBadge.None);
+    }
+
+    [Fact]
+    public async Task GetDashboardSummaryAsync_SplitsEssentialAndDiscretionaryWithOverrideRefundAndUncategorized()
+    {
+        // Arrange: Housing (Essential) with Rent (inherit) and Furniture (Discretionary override); Food (Discretionary).
+        var userId = await SeedUserAsync();
+        var housing = await SeedCategoryAsync(userId, "Housing", necessity: SpendingNecessity.Essential);
+        var rent = await SeedCategoryAsync(userId, "Rent", housing.Id);
+        var furniture = await SeedCategoryAsync(userId, "Furniture", housing.Id, necessity: SpendingNecessity.Discretionary);
+        var food = await SeedCategoryAsync(userId, "Food", necessity: SpendingNecessity.Discretionary);
+
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 1), 800m, "Rent", TransactionType.Expense, housing.Id, rent.Id);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 2), 50m, "Rent correction", TransactionType.Refund, housing.Id, rent.Id);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 3), 300m, "Sofa", TransactionType.Expense, housing.Id, furniture.Id);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 4), 40m, "Housing misc", TransactionType.Expense, housing.Id);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 5), 200m, "Restaurant", TransactionType.Expense, food.Id);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 6), 30m, "Unknown", TransactionType.Expense);
+
+        // Act
+        var result = await _sut.GetDashboardSummaryAsync(userId, new DateOnly(2026, 11, 1), new DateOnly(2026, 11, 30));
+
+        // Assert
+        var summary = result.Value!;
+        summary.TotalExpenses.Should().Be(1320m);
+        summary.EssentialExpenses.Should().Be(790m, "rent 800 - refund 50 + 40 without subcategory");
+        summary.DiscretionaryExpenses.Should().Be(530m, "sofa 300 + restaurant 200 + uncategorized 30");
+        (summary.EssentialExpenses + summary.DiscretionaryExpenses).Should().Be(summary.TotalExpenses);
+
+        var housingRow = summary.CategoryBreakdown.Single(c => c.CategoryName == "Housing");
+        housingRow.NecessityBadge.Should().Be(NecessityBadge.Mixed);
+        housingRow.EssentialAmount.Should().Be(790m);
+        housingRow.DiscretionaryAmount.Should().Be(300m);
+        housingRow.Subcategories.Single(s => s.SubcategoryName == "Rent").EffectiveNecessity.Should().Be(SpendingNecessity.Essential);
+        housingRow.Subcategories.Single(s => s.SubcategoryName == "Furniture").EffectiveNecessity.Should().Be(SpendingNecessity.Discretionary);
+        housingRow.Subcategories.Single(s => s.SubcategoryName == "General").EffectiveNecessity.Should().Be(SpendingNecessity.Essential,
+            "the row without subcategory uses its main category's value");
+
+        summary.CategoryBreakdown.Single(c => c.CategoryName == "Food").NecessityBadge.Should().Be(NecessityBadge.None);
+        summary.CategoryBreakdown.Single(c => c.CategoryName == "Uncategorized").NecessityBadge.Should().Be(NecessityBadge.None);
+    }
+
+    [Fact]
+    public async Task GetDashboardSummaryAsync_AllEssentialCategory_GetsEssentialBadge()
+    {
+        // Arrange
+        var userId = await SeedUserAsync();
+        var energy = await SeedCategoryAsync(userId, "Energy", necessity: SpendingNecessity.Essential);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 10), 95m, "Engie", TransactionType.Expense, energy.Id);
+
+        // Act
+        var result = await _sut.GetDashboardSummaryAsync(userId);
+
+        // Assert
+        var row = result.Value!.CategoryBreakdown.Should().ContainSingle().Subject;
+        row.NecessityBadge.Should().Be(NecessityBadge.Essential);
+        row.EssentialAmount.Should().Be(95m);
+        row.DiscretionaryAmount.Should().Be(0m);
+    }
+
+    [Fact]
+    public async Task GetDashboardSummaryAsync_MonthlyTrends_SplitPerMonth()
+    {
+        // Arrange
+        var userId = await SeedUserAsync();
+        var housing = await SeedCategoryAsync(userId, "Housing", necessity: SpendingNecessity.Essential);
+        var food = await SeedCategoryAsync(userId, "Food", necessity: SpendingNecessity.Discretionary);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 10, 1), 800m, "Rent Oct", TransactionType.Expense, housing.Id);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 10, 15), 150m, "Food Oct", TransactionType.Expense, food.Id);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 1), 800m, "Rent Nov", TransactionType.Expense, housing.Id);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 20), 20m, "Food refund", TransactionType.Refund, food.Id);
+
+        // Act
+        var result = await _sut.GetDashboardSummaryAsync(userId, new DateOnly(2026, 10, 1), new DateOnly(2026, 11, 30));
+
+        // Assert
+        var trends = result.Value!.MonthlyTrends;
+        trends.Should().HaveCount(2);
+        trends[0].EssentialExpenses.Should().Be(800m);
+        trends[0].DiscretionaryExpenses.Should().Be(150m);
+        trends[1].EssentialExpenses.Should().Be(800m);
+        trends[1].DiscretionaryExpenses.Should().Be(-20m, "a refund-only part may be negative");
+        trends.Should().OnlyContain(t => t.EssentialExpenses + t.DiscretionaryExpenses == t.Expenses);
+    }
+
+    [Fact]
+    public async Task GetDashboardSummaryAsync_TransactionGroupsView_UsesGroupsEffectiveCategory()
+    {
+        // Arrange: a move whose largest member is essential (Housing) and a small discretionary one (Food).
+        var userId = await SeedUserAsync();
+        var housing = await SeedCategoryAsync(userId, "Housing", necessity: SpendingNecessity.Essential);
+        var food = await SeedCategoryAsync(userId, "Food", necessity: SpendingNecessity.Discretionary);
+        await SeedTransactionGroupAsync(userId, "Move",
+            (new DateOnly(2026, 5, 1), 500m, "Deposit", TransactionType.Expense, housing.Id),
+            (new DateOnly(2026, 5, 2), 20m, "Pizza", TransactionType.Expense, food.Id));
+
+        // Act
+        var groups = await _sut.GetDashboardSummaryAsync(userId, new DateOnly(2026, 5, 1), new DateOnly(2026, 5, 31));
+        var items = await _sut.GetDashboardSummaryAsync(userId, new DateOnly(2026, 5, 1), new DateOnly(2026, 5, 31), DashboardViewMode.Items);
+
+        // Assert
+        groups.Value!.CategoryBreakdown.Should().ContainSingle().Which.CategoryName.Should().Be("Housing");
+        groups.Value.EssentialExpenses.Should().Be(520m, "the group counts as one entry in its effective category");
+        groups.Value.DiscretionaryExpenses.Should().Be(0m);
+        items.Value!.EssentialExpenses.Should().Be(500m);
+        items.Value.DiscretionaryExpenses.Should().Be(20m);
     }
 
     #endregion

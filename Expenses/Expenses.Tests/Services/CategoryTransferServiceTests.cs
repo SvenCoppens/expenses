@@ -236,6 +236,87 @@ public class CategoryTransferServiceTests : IClassFixture<SqliteTestDbFixture>
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // an export made before essential/discretionary existed
+    public async Task ExportThenImport_Necessity_RoundTripsAndOlderFileDefaultsToDiscretionaryAndInherit(bool removePropertyFromFile)
+    {
+        // Arrange: Housing (Essential) with Rent (inherit) and Furniture (Discretionary override).
+        var sourceUser = await CreateUserAsync("necessity-source");
+        var targetUser = await CreateUserAsync("necessity-target");
+        var housing = new Category { UserId = sourceUser, Name = "Housing", DisplayOrder = 1, Necessity = SpendingNecessity.Essential };
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.Categories.AddRange(
+                housing,
+                new Category { UserId = sourceUser, Name = "Rent", ParentCategoryId = housing.Id, DisplayOrder = 1 },
+                new Category { UserId = sourceUser, Name = "Furniture", ParentCategoryId = housing.Id, DisplayOrder = 2, Necessity = SpendingNecessity.Discretionary });
+            await ctx.SaveChangesAsync();
+        }
+
+        var service = CreateService();
+        var export = await service.ExportAsync(sourceUser);
+        var json = Encoding.UTF8.GetString(export.Value!.Content);
+        json.Should().Contain("\"necessity\": \"Essential\"");
+
+        if (removePropertyFromFile)
+        {
+            var root = System.Text.Json.Nodes.JsonNode.Parse(json)!;
+            RemovePropertyEverywhere(root, "necessity");
+            json = root.ToJsonString();
+        }
+
+        // Act
+        var import = await service.ImportAsync(targetUser, ToStream(json));
+
+        // Assert
+        import.IsSuccess.Should().BeTrue(import.ErrorMessage);
+        await using var verifyCtx = await _fixture.Factory.CreateDbContextAsync();
+        var imported = await verifyCtx.Categories.AsNoTracking().Where(c => c.UserId == targetUser).ToDictionaryAsync(c => c.Name);
+        imported["Rent"].Necessity.Should().BeNull();
+        if (removePropertyFromFile)
+        {
+            imported["Housing"].Necessity.Should().Be(SpendingNecessity.Discretionary);
+            imported["Furniture"].Necessity.Should().BeNull();
+        }
+        else
+        {
+            imported["Housing"].Necessity.Should().Be(SpendingNecessity.Essential);
+            imported["Furniture"].Necessity.Should().Be(SpendingNecessity.Discretionary);
+        }
+    }
+
+    [Fact]
+    public async Task ImportAsync_MatchedCategory_KeepsItsOwnNecessity()
+    {
+        // Arrange: the target already has Housing as Discretionary; the file says Essential.
+        var targetUser = await CreateUserAsync("necessity-match");
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.Categories.Add(new Category { UserId = targetUser, Name = "Housing", DisplayOrder = 1, Necessity = SpendingNecessity.Discretionary });
+            await ctx.SaveChangesAsync();
+        }
+
+        var json = """
+            {
+              "formatVersion": 1,
+              "exportedAtUtc": "2026-12-18T00:00:00Z",
+              "categories": [ { "name": "Housing", "displayOrder": 1, "subcategories": [], "necessity": "Essential" } ],
+              "rules": []
+            }
+            """;
+
+        // Act
+        var result = await CreateService().ImportAsync(targetUser, ToStream(json));
+
+        // Assert
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        result.Value!.CategoriesMatched.Should().Be(1);
+        await using var verifyCtx = await _fixture.Factory.CreateDbContextAsync();
+        var housing = await verifyCtx.Categories.AsNoTracking().SingleAsync(c => c.UserId == targetUser);
+        housing.Necessity.Should().Be(SpendingNecessity.Discretionary);
+    }
+
     [Fact]
     public async Task ImportAsync_IntoExistingData_MergesByNameAndSkipsDuplicateRules()
     {

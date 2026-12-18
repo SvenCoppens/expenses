@@ -291,7 +291,7 @@ public sealed class CategoryServiceTests : IClassFixture<SqliteTestDbFixture>
         var userACategory = await sut.CreateCategoryAsync(userA, new CreateCategoryRequest("Original User A Name"));
         var categoryId = userACategory.Value!.Id;
 
-        var maliciousRequest = new UpdateCategoryRequest("Hacked Name");
+        var maliciousRequest = new UpdateCategoryRequest("Hacked Name", Necessity: null);
 
         // Act: User B tries to update User A's category
         var result = await sut.UpdateCategoryAsync(userB, categoryId, maliciousRequest);
@@ -484,6 +484,7 @@ public sealed class CategoryServiceTests : IClassFixture<SqliteTestDbFixture>
 
         var updateRequest = new UpdateCategoryRequest(
             Name: "Healthcare & Fitness",
+            Necessity: null,
             ParentCategoryId: null,
             ColorCode: "#222222",
             Icon: "heart",
@@ -519,7 +520,7 @@ public sealed class CategoryServiceTests : IClassFixture<SqliteTestDbFixture>
         var sut = CreateSut();
         var userId = CreateUserId();
         var nonExistentId = Guid.NewGuid();
-        var request = new UpdateCategoryRequest("Updated Name");
+        var request = new UpdateCategoryRequest("Updated Name", Necessity: null);
 
         // Act
         var result = await sut.UpdateCategoryAsync(userId, nonExistentId, request);
@@ -541,7 +542,7 @@ public sealed class CategoryServiceTests : IClassFixture<SqliteTestDbFixture>
         var categoryId = created.Value!.Id;
 
         var nonExistentParentId = Guid.NewGuid();
-        var updateRequest = new UpdateCategoryRequest("Subcategory", ParentCategoryId: nonExistentParentId);
+        var updateRequest = new UpdateCategoryRequest("Subcategory", Necessity: null, ParentCategoryId: nonExistentParentId);
 
         // Act
         var result = await sut.UpdateCategoryAsync(userId, categoryId, updateRequest);
@@ -564,7 +565,7 @@ public sealed class CategoryServiceTests : IClassFixture<SqliteTestDbFixture>
         var cat2 = await sut.CreateCategoryAsync(userId, new CreateCategoryRequest("Cat2"));
 
         // Act: Attempt to update Cat2 to have Sub1 as parent (which would be depth 3)
-        var updateRequest = new UpdateCategoryRequest("Cat2", ParentCategoryId: sub1.Value!.Id);
+        var updateRequest = new UpdateCategoryRequest("Cat2", Necessity: null, ParentCategoryId: sub1.Value!.Id);
         var result = await sut.UpdateCategoryAsync(userId, cat2.Value!.Id, updateRequest);
 
         // Assert
@@ -589,7 +590,7 @@ public sealed class CategoryServiceTests : IClassFixture<SqliteTestDbFixture>
         var parentBId = parentB.Value!.Id;
 
         // Act: Attempt to set ParentB as parent of ParentA
-        var updateRequest = new UpdateCategoryRequest("Parent A", ParentCategoryId: parentBId);
+        var updateRequest = new UpdateCategoryRequest("Parent A", Necessity: null, ParentCategoryId: parentBId);
         var result = await sut.UpdateCategoryAsync(userId, parentAId, updateRequest);
 
         // Assert
@@ -608,7 +609,7 @@ public sealed class CategoryServiceTests : IClassFixture<SqliteTestDbFixture>
         var created = await sut.CreateCategoryAsync(userId, new CreateCategoryRequest("Self Category"));
         var categoryId = created.Value!.Id;
 
-        var selfParentRequest = new UpdateCategoryRequest("Self Category", ParentCategoryId: categoryId);
+        var selfParentRequest = new UpdateCategoryRequest("Self Category", Necessity: null, ParentCategoryId: categoryId);
 
         // Act
         var result = await sut.UpdateCategoryAsync(userId, categoryId, selfParentRequest);
@@ -1022,6 +1023,212 @@ public sealed class CategoryServiceTests : IClassFixture<SqliteTestDbFixture>
         result.ErrorCode.Should().Be("CATEGORY_NOT_FOUND");
         await using var ctx = await _fixture.CreateContextAsync();
         (await ctx.Categories.AnyAsync(c => c.Id == seed.Food.Id)).Should().BeTrue();
+    }
+
+    #endregion
+
+    #region Essential vs. Discretionary Tests
+
+    private async Task<SpendingNecessity?> GetStoredNecessityAsync(Guid categoryId)
+    {
+        await using var ctx = await _fixture.Factory.CreateDbContextAsync();
+        return await ctx.Categories.Where(c => c.Id == categoryId).Select(c => c.Necessity).SingleAsync();
+    }
+
+    /// <summary>
+    /// Housing (Essential) with Rent (inherit) and Furniture (Discretionary override); Leisure (Discretionary) with Gym (inherit).
+    /// </summary>
+    private async Task<(string UserId, Category Housing, Category Rent, Category Furniture, Category Leisure, Category Gym)> SeedNecessityScenarioAsync()
+    {
+        var userId = CreateUserId();
+        var housing = new Category { UserId = userId, Name = "Housing", DisplayOrder = 1, Necessity = SpendingNecessity.Essential };
+        var rent = new Category { UserId = userId, Name = "Rent", ParentCategoryId = housing.Id, DisplayOrder = 1 };
+        var furniture = new Category { UserId = userId, Name = "Furniture", ParentCategoryId = housing.Id, DisplayOrder = 2, Necessity = SpendingNecessity.Discretionary };
+        var leisure = new Category { UserId = userId, Name = "Leisure", DisplayOrder = 2, Necessity = SpendingNecessity.Discretionary };
+        var gym = new Category { UserId = userId, Name = "Gym", ParentCategoryId = leisure.Id, DisplayOrder = 1 };
+
+        await using var ctx = await _fixture.Factory.CreateDbContextAsync();
+        ctx.Users.Add(new ApplicationUser { Id = userId, UserName = userId, Email = $"{userId}@test.local" });
+        ctx.Categories.AddRange(housing, rent, furniture, leisure, gym);
+        await ctx.SaveChangesAsync();
+
+        return (userId, housing, rent, furniture, leisure, gym);
+    }
+
+    [Fact]
+    public async Task CreateCategoryAsync_WithoutNecessity_MainIsDiscretionaryAndSubcategoryInherits()
+    {
+        // Arrange
+        var sut = CreateSut();
+        var userId = CreateUserId();
+
+        // Act
+        var main = await sut.CreateCategoryAsync(userId, new CreateCategoryRequest("Energy", Necessity: SpendingNecessity.Essential));
+        var plainMain = await sut.CreateCategoryAsync(userId, new CreateCategoryRequest("Hobbies"));
+        var sub = await sut.CreateCategoryAsync(userId, new CreateCategoryRequest("Electricity", ParentCategoryId: main.Value!.Id));
+
+        // Assert
+        plainMain.Value!.Necessity.Should().Be(SpendingNecessity.Discretionary);
+        plainMain.Value.EffectiveNecessity.Should().Be(SpendingNecessity.Discretionary);
+        sub.Value!.Necessity.Should().BeNull();
+        sub.Value.EffectiveNecessity.Should().Be(SpendingNecessity.Essential);
+        (await GetStoredNecessityAsync(plainMain.Value.Id)).Should().Be(SpendingNecessity.Discretionary);
+        (await GetStoredNecessityAsync(sub.Value.Id)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task CreateCategoryAsync_WithUnknownNecessity_ReturnsFailure()
+    {
+        // Arrange
+        var sut = CreateSut();
+
+        // Act
+        var result = await sut.CreateCategoryAsync(CreateUserId(), new CreateCategoryRequest("X", Necessity: (SpendingNecessity)5));
+
+        // Assert
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be("INVALID_NECESSITY");
+    }
+
+    [Fact]
+    public async Task GetCategoriesAsync_ReturnsRawAndEffectiveNecessity()
+    {
+        // Arrange
+        var seed = await SeedNecessityScenarioAsync();
+
+        // Act
+        var result = await CreateSut().GetCategoriesAsync(seed.UserId);
+
+        // Assert
+        var housing = result.Value!.Single(c => c.Id == seed.Housing.Id);
+        housing.EffectiveNecessity.Should().Be(SpendingNecessity.Essential);
+        var rent = housing.Subcategories.Single(s => s.Id == seed.Rent.Id);
+        rent.Necessity.Should().BeNull();
+        rent.EffectiveNecessity.Should().Be(SpendingNecessity.Essential);
+        var furniture = housing.Subcategories.Single(s => s.Id == seed.Furniture.Id);
+        furniture.Necessity.Should().Be(SpendingNecessity.Discretionary);
+        furniture.EffectiveNecessity.Should().Be(SpendingNecessity.Discretionary);
+    }
+
+    [Fact]
+    public async Task UpdateCategoryAsync_MainWithNullNecessity_KeepsItsValue()
+    {
+        // Arrange
+        var seed = await SeedNecessityScenarioAsync();
+
+        // Act
+        var result = await CreateSut().UpdateCategoryAsync(seed.UserId, seed.Housing.Id, new UpdateCategoryRequest("Housing", Necessity: null));
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Necessity.Should().Be(SpendingNecessity.Essential);
+        (await GetStoredNecessityAsync(seed.Housing.Id)).Should().Be(SpendingNecessity.Essential);
+    }
+
+    [Fact]
+    public async Task UpdateCategoryAsync_SubcategoryValues_OverrideAndInherit()
+    {
+        // Arrange
+        var seed = await SeedNecessityScenarioAsync();
+        var sut = CreateSut();
+
+        // Act
+        var toInherit = await sut.UpdateCategoryAsync(seed.UserId, seed.Furniture.Id,
+            new UpdateCategoryRequest("Furniture", Necessity: null, ParentCategoryId: seed.Housing.Id));
+        var toOverride = await sut.UpdateCategoryAsync(seed.UserId, seed.Gym.Id,
+            new UpdateCategoryRequest("Gym", Necessity: SpendingNecessity.Essential, ParentCategoryId: seed.Leisure.Id));
+
+        // Assert
+        toInherit.Value!.Necessity.Should().BeNull();
+        toInherit.Value.EffectiveNecessity.Should().Be(SpendingNecessity.Essential);
+        toOverride.Value!.Necessity.Should().Be(SpendingNecessity.Essential);
+        toOverride.Value.EffectiveNecessity.Should().Be(SpendingNecessity.Essential);
+        (await GetStoredNecessityAsync(seed.Furniture.Id)).Should().BeNull();
+        (await GetStoredNecessityAsync(seed.Gym.Id)).Should().Be(SpendingNecessity.Essential);
+    }
+
+    [Fact]
+    public async Task UpdateCategoryAsync_PromotingInheritingSubcategoryToMain_KeepsItsEffectiveValue()
+    {
+        // Arrange
+        var seed = await SeedNecessityScenarioAsync();
+
+        // Act: Rent (inherits Essential) becomes a main category.
+        var result = await CreateSut().UpdateCategoryAsync(seed.UserId, seed.Rent.Id,
+            new UpdateCategoryRequest("Rent", Necessity: null, ParentCategoryId: null));
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Necessity.Should().Be(SpendingNecessity.Essential);
+        (await GetStoredNecessityAsync(seed.Rent.Id)).Should().Be(SpendingNecessity.Essential);
+    }
+
+    [Fact]
+    public async Task UpdateCategoryAsync_WithUnknownNecessity_ReturnsFailure()
+    {
+        // Arrange
+        var seed = await SeedNecessityScenarioAsync();
+
+        // Act
+        var result = await CreateSut().UpdateCategoryAsync(seed.UserId, seed.Housing.Id,
+            new UpdateCategoryRequest("Housing", Necessity: (SpendingNecessity)9));
+
+        // Assert
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be("INVALID_NECESSITY");
+    }
+
+    [Fact]
+    public async Task MoveSubcategoryAsync_OverrideStaysAndInheritFollowsNewParent()
+    {
+        // Arrange
+        var seed = await SeedNecessityScenarioAsync();
+        var sut = CreateSut();
+
+        // Act
+        var movedOverride = await sut.MoveSubcategoryAsync(seed.UserId, seed.Furniture.Id, seed.Leisure.Id);
+        var movedInherit = await sut.MoveSubcategoryAsync(seed.UserId, seed.Rent.Id, seed.Leisure.Id);
+
+        // Assert
+        movedOverride.Value!.Subcategory.Necessity.Should().Be(SpendingNecessity.Discretionary);
+        (await GetStoredNecessityAsync(seed.Furniture.Id)).Should().Be(SpendingNecessity.Discretionary);
+        movedInherit.Value!.Subcategory.Necessity.Should().BeNull();
+        movedInherit.Value.Subcategory.EffectiveNecessity.Should().Be(SpendingNecessity.Discretionary);
+        (await GetStoredNecessityAsync(seed.Rent.Id)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task MoveMainCategoryUnderAsync_DifferentValue_MovedCategoryAndLiftedSubcategoriesKeepTheirEffectiveValue()
+    {
+        // Arrange
+        var seed = await SeedNecessityScenarioAsync();
+
+        // Act: Housing (Essential) moves under Leisure (Discretionary).
+        var result = await CreateSut().MoveMainCategoryUnderAsync(seed.UserId, seed.Housing.Id, seed.Leisure.Id);
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Category.EffectiveNecessity.Should().Be(SpendingNecessity.Essential);
+        (await GetStoredNecessityAsync(seed.Housing.Id)).Should().Be(SpendingNecessity.Essential);   // override
+        (await GetStoredNecessityAsync(seed.Rent.Id)).Should().Be(SpendingNecessity.Essential);      // was inherit, now override
+        (await GetStoredNecessityAsync(seed.Furniture.Id)).Should().BeNull();                        // equals new parent: inherit
+    }
+
+    [Fact]
+    public async Task MoveMainCategoryUnderAsync_SameValue_BecomesInherit()
+    {
+        // Arrange
+        var seed = await SeedNecessityScenarioAsync();
+        var sut = CreateSut();
+        var other = await sut.CreateCategoryAsync(seed.UserId, new CreateCategoryRequest("Utilities", Necessity: SpendingNecessity.Essential));
+
+        // Act: Utilities (Essential) moves under Housing (Essential).
+        var result = await sut.MoveMainCategoryUnderAsync(seed.UserId, other.Value!.Id, seed.Housing.Id);
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        (await GetStoredNecessityAsync(other.Value.Id)).Should().BeNull();
+        result.Value!.Category.EffectiveNecessity.Should().Be(SpendingNecessity.Essential);
     }
 
     #endregion

@@ -104,6 +104,9 @@ namespace Expenses.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("Necessity")
+                        .HasColumnType("INTEGER");
+
                     b.Property<Guid?>("ParentCategoryId")
                         .HasColumnType("TEXT");
 

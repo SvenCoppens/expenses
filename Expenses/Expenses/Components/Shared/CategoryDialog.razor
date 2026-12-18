@@ -1,5 +1,6 @@
 @using Expenses.Models.ViewModels
 @using Expenses.Models.DTOs
+@using Expenses.Models.Enums
 
 @if (IsOpen)
 {
@@ -28,6 +29,19 @@
                             <label class="form-label" for="categoryName">Name <span class="text-danger">*</span></label>
                             <InputText id="categoryName" class="form-control" @bind-Value="Model.Name" placeholder="e.g. Groceries" />
                             <ValidationMessage For="() => Model.Name" class="text-danger small" />
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label" for="categoryNecessity">Essential or discretionary</label>
+                            <select id="categoryNecessity" class="form-select" @bind="NecessityValue" data-testid="category-necessity-select">
+                                @if (Model.ParentCategoryId.HasValue)
+                                {
+                                    <option value="">Inherit (@NecessityLabel(ParentNecessity))</option>
+                                }
+                                <option value="@nameof(SpendingNecessity.Essential)">Essential</option>
+                                <option value="@nameof(SpendingNecessity.Discretionary)">Discretionary</option>
+                            </select>
+                            <div class="form-text">Essential: you have to pay it without big life changes. Discretionary: you can cut it.</div>
                         </div>
 
                         <div class="mb-3">
@@ -73,24 +87,49 @@
     public string Title { get; private set; } = "Add Category";
     public string? ParentCategoryName { get; private set; }
 
-    public void OpenForCreate(Guid? parentCategoryId = null, string? parentCategoryName = null, string? defaultColor = null, int displayOrder = 1)
+    // What "inherit" means for a subcategory: its main category's value.
+    public SpendingNecessity ParentNecessity { get; private set; } = SpendingNecessity.Discretionary;
+
+    // The select works on strings: "" = inherit (null), otherwise the enum name.
+    private string NecessityValue
+    {
+        get => Model.Necessity?.ToString() ?? string.Empty;
+        set => Model.Necessity = Enum.TryParse<SpendingNecessity>(value, out var parsed) ? parsed : null;
+    }
+
+    private static string NecessityLabel(SpendingNecessity necessity) =>
+        necessity == SpendingNecessity.Essential ? "Essential" : "Discretionary";
+
+    public void OpenForCreate(
+        Guid? parentCategoryId = null,
+        string? parentCategoryName = null,
+        string? defaultColor = null,
+        int displayOrder = 1,
+        SpendingNecessity parentNecessity = SpendingNecessity.Discretionary)
     {
         Model = new CategoryFormModel
         {
             ParentCategoryId = parentCategoryId,
             ColorCode = defaultColor ?? "#3B82F6",
-            DisplayOrder = displayOrder
+            DisplayOrder = displayOrder,
+            // New subcategories inherit; new main categories start as Discretionary.
+            Necessity = parentCategoryId.HasValue ? null : SpendingNecessity.Discretionary
         };
         ParentCategoryName = parentCategoryName;
+        ParentNecessity = parentNecessity;
         Title = parentCategoryId.HasValue ? "Add Subcategory" : "Add Parent Category";
         IsOpen = true;
         StateHasChanged();
     }
 
-    public void OpenForEdit(CategoryDto category, string? parentCategoryName = null)
+    public void OpenForEdit(
+        CategoryDto category,
+        string? parentCategoryName = null,
+        SpendingNecessity parentNecessity = SpendingNecessity.Discretionary)
     {
         Model = CategoryFormModel.FromDto(category);
         ParentCategoryName = parentCategoryName;
+        ParentNecessity = parentNecessity;
         Title = category.ParentCategoryId.HasValue ? "Edit Subcategory" : "Edit Category";
         IsOpen = true;
         StateHasChanged();

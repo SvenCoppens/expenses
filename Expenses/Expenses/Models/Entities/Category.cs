@@ -1,3 +1,5 @@
+using Expenses.Models.Enums;
+
 namespace Expenses.Models.Entities;
 
 public class Category
@@ -9,6 +11,9 @@ public class Category
     public string? ColorCode { get; set; }
     public string? Icon { get; set; }
     public int DisplayOrder { get; set; }
+
+    // Main category: always set. Subcategory: null = inherit from its main category.
+    public SpendingNecessity? Necessity { get; set; }
 
     // Navigation properties
     public Category? ParentCategory { get; set; }

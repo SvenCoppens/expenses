@@ -8,6 +8,7 @@
 @using Expenses.Common
 @using Expenses.Components.Shared
 @using Expenses.Models.DTOs
+@using Expenses.Models.Enums
 @using Expenses.Models.ViewModels
 @using Expenses.Services.Categories
 
@@ -72,8 +73,20 @@ else
                         }
                         <h5 class="mb-0">@parent.Name</h5>
                         <span class="badge bg-secondary">Order: @parent.DisplayOrder</span>
+                        @if (parent.EffectiveNecessity == SpendingNecessity.Essential)
+                        {
+                            <span class="badge bg-info text-dark" data-testid="essential-badge-@parent.Name">Essential</span>
+                        }
                     </div>
                     <div class="btn-group btn-group-sm">
+                        <button type="button"
+                                class="btn btn-outline-secondary"
+                                title="Essential: you have to pay it without big life changes. Discretionary: you can cut it."
+                                data-testid="toggle-necessity-@parent.Name"
+                                disabled="@_isTogglingNecessity"
+                                @onclick="() => ToggleNecessityAsync(parent)">
+                            @(parent.EffectiveNecessity == SpendingNecessity.Essential ? "Mark discretionary" : "Mark essential")
+                        </button>
                         <button type="button" class="btn btn-outline-success" @onclick="() => OpenAddSubcategoryModal(parent)">
                             + Add Subcategory
                         </button>
@@ -108,7 +121,15 @@ else
                                 <div class="badge-item d-flex align-items-center gap-1 border rounded px-2 py-1 bg-white">
                                     <span class="color-badge rounded-circle d-inline-block small" style="width: 12px; height: 12px; background-color: @(sub.ColorCode ?? parent.ColorCode ?? "#6c757d");"></span>
                                     <span>@sub.Name</span>
-                                    <button type="button" class="btn btn-link btn-xs text-primary p-0 ms-1" title="Edit" @onclick="() => OpenEditModal(sub, parent.Name)">✎</button>
+                                    @if (sub.Necessity is { } subOverride && subOverride != parent.EffectiveNecessity)
+                                    {
+                                        @* Only an override that differs from the main category gets a badge. *@
+                                        <span class="badge @(subOverride == SpendingNecessity.Essential ? "bg-info text-dark" : "bg-light text-dark border")"
+                                              data-testid="necessity-override-@sub.Name">
+                                            @(subOverride == SpendingNecessity.Essential ? "Essential" : "Discretionary")
+                                        </span>
+                                    }
+                                    <button type="button" class="btn btn-link btn-xs text-primary p-0 ms-1" title="Edit" @onclick="() => OpenEditModal(sub, parent)">✎</button>
                                     @if (_categories.Count > 1)
                                     {
                                         <button type="button"
@@ -335,12 +356,49 @@ else
 
     private void OpenAddSubcategoryModal(CategoryDto parent)
     {
-        _categoryDialog?.OpenForCreate(parent.Id, parent.Name, parent.ColorCode, (parent.Subcategories?.Count ?? 0) + 1);
+        _categoryDialog?.OpenForCreate(
+            parent.Id, parent.Name, parent.ColorCode, (parent.Subcategories?.Count ?? 0) + 1, parent.EffectiveNecessity);
     }
 
-    private void OpenEditModal(CategoryDto category, string? parentCategoryName = null)
+    private void OpenEditModal(CategoryDto category, CategoryDto? parent = null)
     {
-        _categoryDialog?.OpenForEdit(category, parentCategoryName);
+        _categoryDialog?.OpenForEdit(
+            category, parent?.Name, parent?.EffectiveNecessity ?? SpendingNecessity.Discretionary);
+    }
+
+    private bool _isTogglingNecessity;
+
+    private async Task ToggleNecessityAsync(CategoryDto category)
+    {
+        if (string.IsNullOrEmpty(_userId))
+        {
+            return;
+        }
+
+        _isTogglingNecessity = true;
+        try
+        {
+            var model = CategoryFormModel.FromDto(category);
+            model.Necessity = category.EffectiveNecessity == SpendingNecessity.Essential
+                ? SpendingNecessity.Discretionary
+                : SpendingNecessity.Essential;
+
+            var result = await CategoryService.UpdateCategoryAsync(_userId, category.Id, model.ToUpdateRequest());
+            if (result.IsSuccess)
+            {
+                _errorMessage = null;
+                // Inheriting subcategories change with it, so reload the whole tree.
+                await LoadCategoriesAsync();
+            }
+            else
+            {
+                _errorMessage = result.ErrorMessage;
+            }
+        }
+        finally
+        {
+            _isTogglingNecessity = false;
+        }
     }
 
     private async Task HandleCategorySaved(CategoryFormModel model)

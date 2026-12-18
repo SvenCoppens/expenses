@@ -3,6 +3,7 @@ using Expenses.Common;
 using Expenses.Data;
 using Expenses.Models.DTOs;
 using Expenses.Models.Entities;
+using Expenses.Models.Enums;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -35,7 +36,7 @@ public partial class CategoryService(
                 .ThenBy(c => c.Name)
                 .ToListAsync(cancellationToken);
 
-            var dtos = categories.Select(MapToDto).ToList();
+            var dtos = categories.Select(c => MapToDto(c)).ToList();
             return Result<IReadOnlyList<CategoryDto>>.Success(dtos);
         }
         catch (Exception ex)
@@ -62,6 +63,7 @@ public partial class CategoryService(
             var category = await context.Categories
                 .AsNoTracking()
                 .Include(c => c.Subcategories)
+                .Include(c => c.ParentCategory)
                 .FirstOrDefaultAsync(c => c.Id == id && c.UserId == userId, cancellationToken);
 
             if (category is null)
@@ -116,13 +118,19 @@ public partial class CategoryService(
             return Result<CategoryDto>.Failure("Icon cannot exceed 50 characters.", "MAX_LENGTH_EXCEEDED");
         }
 
+        if (request.Necessity is { } necessity && !Enum.IsDefined(necessity))
+        {
+            return Result<CategoryDto>.Failure("Unknown essential/discretionary value.", "INVALID_NECESSITY");
+        }
+
         try
         {
             await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
 
+            Category? parent = null;
             if (request.ParentCategoryId.HasValue)
             {
-                var parent = await context.Categories
+                parent = await context.Categories
                     .AsNoTracking()
                     .FirstOrDefaultAsync(c => c.Id == request.ParentCategoryId.Value && c.UserId == userId, cancellationToken);
 
@@ -145,7 +153,11 @@ public partial class CategoryService(
                 ParentCategoryId = request.ParentCategoryId,
                 ColorCode = trimmedColor,
                 Icon = trimmedIcon,
-                DisplayOrder = request.DisplayOrder
+                DisplayOrder = request.DisplayOrder,
+                // A main category always carries a value; a subcategory without one inherits.
+                Necessity = parent is null
+                    ? request.Necessity ?? SpendingNecessityResolver.Default
+                    : request.Necessity
             };
 
             context.Categories.Add(category);
@@ -153,7 +165,7 @@ public partial class CategoryService(
 
             logger.LogInformation("Created category {CategoryId} ({Name}) for user {UserId}", category.Id, category.Name, userId);
 
-            return Result<CategoryDto>.Success(MapToDto(category));
+            return Result<CategoryDto>.Success(MapToDto(category, parent?.Necessity));
         }
         catch (Exception ex)
         {
@@ -206,6 +218,11 @@ public partial class CategoryService(
             return Result<CategoryDto>.Failure("A category cannot be its own parent.", "INVALID_PARENT");
         }
 
+        if (request.Necessity is { } necessity && !Enum.IsDefined(necessity))
+        {
+            return Result<CategoryDto>.Failure("Unknown essential/discretionary value.", "INVALID_NECESSITY");
+        }
+
         try
         {
             await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
@@ -219,6 +236,17 @@ public partial class CategoryService(
                 return Result<CategoryDto>.Failure("Category not found.", "CATEGORY_NOT_FOUND");
             }
 
+            // What the category resolves to before this update: a subcategory promoted to main keeps it.
+            var currentParentNecessity = category.ParentCategoryId.HasValue
+                ? await context.Categories
+                    .AsNoTracking()
+                    .Where(c => c.Id == category.ParentCategoryId.Value)
+                    .Select(c => c.Necessity)
+                    .FirstOrDefaultAsync(cancellationToken)
+                : null;
+            var effectiveBefore = SpendingNecessityResolver.Resolve(currentParentNecessity, category.Necessity);
+
+            Category? parent = null;
             if (request.ParentCategoryId.HasValue)
             {
                 if (category.Subcategories.Count > 0)
@@ -226,7 +254,7 @@ public partial class CategoryService(
                     return Result<CategoryDto>.Failure("Cannot nest categories more than 2 levels deep.", "MAX_DEPTH_EXCEEDED");
                 }
 
-                var parent = await context.Categories
+                parent = await context.Categories
                     .AsNoTracking()
                     .FirstOrDefaultAsync(c => c.Id == request.ParentCategoryId.Value && c.UserId == userId, cancellationToken);
 
@@ -246,12 +274,15 @@ public partial class CategoryService(
             category.ColorCode = trimmedColor;
             category.Icon = trimmedIcon;
             category.DisplayOrder = request.DisplayOrder;
+            category.Necessity = parent is null
+                ? request.Necessity ?? effectiveBefore
+                : request.Necessity;
 
             await context.SaveChangesAsync(cancellationToken);
 
             logger.LogInformation("Updated category {CategoryId} for user {UserId}", category.Id, userId);
 
-            return Result<CategoryDto>.Success(MapToDto(category));
+            return Result<CategoryDto>.Success(MapToDto(category, parent?.Necessity));
         }
         catch (Exception ex)
         {
@@ -487,8 +518,9 @@ public partial class CategoryService(
                 "Moved subcategory {CategoryId} from {OldParentId} to {NewParentId} for user {UserId}: {TransactionCount} transactions, {RuleCount} rules updated",
                 subcategory.Id, oldParentId, newParent.Id, userId, transactions.Count, rules.Count);
 
+            // An override stays an override; "inherit" now inherits from the new parent (no change needed).
             return Result<MoveSubcategoryResult>.Success(new MoveSubcategoryResult(
-                MapToDto(subcategory),
+                MapToDto(subcategory, newParent.Necessity),
                 oldParentName,
                 newParent.Name,
                 transactions.Count,
@@ -590,6 +622,18 @@ public partial class CategoryService(
                              (r.SubcategoryId.HasValue && liftedIds.Contains(r.SubcategoryId.Value))))
                 .ToListAsync(cancellationToken);
 
+            // The moved category and its lifted subcategories keep what they resolve to: "inherit" where that
+            // equals the new parent's value, otherwise an override.
+            var movedNecessity = category.Necessity;
+            foreach (var sub in liftedSubcategories)
+            {
+                sub.Necessity = SpendingNecessityResolver.AsSubcategoryValue(
+                    SpendingNecessityResolver.Resolve(movedNecessity, sub.Necessity), newParent.Necessity);
+            }
+
+            category.Necessity = SpendingNecessityResolver.AsSubcategoryValue(
+                SpendingNecessityResolver.Resolve(movedNecessity, null), newParent.Necessity);
+
             var nextDisplayOrder = targetSubcategories.Select(c => c.DisplayOrder).DefaultIfEmpty(0).Max() + 1;
             category.ParentCategoryId = newParent.Id;
             category.DisplayOrder = nextDisplayOrder++;
@@ -645,7 +689,7 @@ public partial class CategoryService(
                 category.Id, newParent.Id, userId, liftedSubcategories.Count, transactions.Count, rules.Count);
 
             return Result<MoveMainCategoryResult>.Success(new MoveMainCategoryResult(
-                MapToDto(category),
+                MapToDto(category, newParent.Necessity),
                 newParent.Name,
                 liftedSubcategories.Select(c => c.Name).ToList(),
                 transactions.Count,
@@ -662,8 +706,17 @@ public partial class CategoryService(
         }
     }
 
-    private static CategoryDto MapToDto(Category category) =>
-        new(
+    /// <param name="parentNecessity">
+    /// The main category's value when <paramref name="category"/> is a subcategory; falls back to the loaded
+    /// <see cref="Category.ParentCategory"/>.
+    /// </param>
+    private static CategoryDto MapToDto(Category category, SpendingNecessity? parentNecessity = null)
+    {
+        var ownParentNecessity = category.ParentCategoryId.HasValue
+            ? parentNecessity ?? category.ParentCategory?.Necessity
+            : null;
+
+        return new CategoryDto(
             category.Id,
             category.Name,
             category.ParentCategoryId,
@@ -681,8 +734,14 @@ public partial class CategoryService(
                         s.ColorCode,
                         s.Icon,
                         s.DisplayOrder,
-                        []))
+                        [],
+                        s.Necessity,
+                        SpendingNecessityResolver.Resolve(category.Necessity, s.Necessity)))
                     .ToList()
-                : []
-        );
+                : [],
+            category.Necessity,
+            category.ParentCategoryId.HasValue
+                ? SpendingNecessityResolver.Resolve(ownParentNecessity, category.Necessity)
+                : SpendingNecessityResolver.Resolve(category.Necessity, null));
+    }
 }
