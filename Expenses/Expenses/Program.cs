@@ -12,6 +12,7 @@ using Expenses.Services.Dashboard;
 using Expenses.Services.Json;
 using Expenses.Services.PayPal;
 using Expenses.Services.Rules;
+using Expenses.Services.TransactionGroups;
 using Expenses.Services.Transactions;
 using Expenses.Services.Visa;
 
@@ -94,6 +95,7 @@ builder.Services.AddScoped<ICategoryService, CategoryService>();
 builder.Services.AddScoped<ICategoryRuleService, CategoryRuleService>();
 builder.Services.AddScoped<ICategoryTransferService, CategoryTransferService>();
 builder.Services.AddScoped<ITransactionService, TransactionService>();
+builder.Services.AddScoped<ITransactionGroupService, TransactionGroupService>();
 builder.Services.AddScoped<IDashboardService, DashboardService>();
 builder.Services.AddSingleton<ICsvTransactionParser, CsvTransactionParser>();
 builder.Services.AddScoped<ICsvImportService, CsvImportService>();

@@ -12,7 +12,9 @@ public sealed record ParsedJsonTransaction(
     string? SubcategoryName = null,
     string? Notes = null,
     string? Recipient = null,
-    PaymentMethod PaymentMethod = PaymentMethod.Bank
+    PaymentMethod PaymentMethod = PaymentMethod.Bank,
+    // Optional "transactionGroup" of the plain format; found or created by name on import.
+    string? TransactionGroupName = null
 );
 
 public sealed record JsonParseResult(

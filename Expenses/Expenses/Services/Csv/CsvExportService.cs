@@ -12,7 +12,9 @@ public class CsvExportService(
     IDbContextFactory<ApplicationDbContext> dbContextFactory,
     ILogger<CsvExportService> logger) : ICsvExportService
 {
-    private const string HeaderLine = "Date,Amount,Description,Category,Subcategory,TransactionType";
+    // TransactionGroup is last so older importers that read the first six columns keep working.
+    // A group's category override is not exported (it's derived from the members by default).
+    private const string HeaderLine = "Date,Amount,Description,Category,Subcategory,TransactionType,TransactionGroup";
 
     public async Task<Result<CsvExportResult>> ExportTransactionsAsync(
         string userId,
@@ -32,6 +34,7 @@ public class CsvExportService(
                 .AsNoTracking()
                 .Include(t => t.Category)
                 .Include(t => t.Subcategory)
+                .Include(t => t.TransactionGroup)
                 .Where(t => t.UserId == userId);
 
             if (filter is not null)
@@ -94,13 +97,15 @@ public class CsvExportService(
                 var category = EscapeCsv(tx.Category?.Name ?? string.Empty);
                 var subcategory = EscapeCsv(tx.Subcategory?.Name ?? string.Empty);
                 var typeStr = tx.Type.ToString();
+                var transactionGroup = EscapeCsv(tx.TransactionGroup?.Name ?? string.Empty);
 
                 sb.Append(dateStr).Append(',')
                   .Append(amountStr).Append(',')
                   .Append(desc).Append(',')
                   .Append(category).Append(',')
                   .Append(subcategory).Append(',')
-                  .AppendLine(typeStr);
+                  .Append(typeStr).Append(',')
+                  .AppendLine(transactionGroup);
             }
 
             var utf8WithBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true);

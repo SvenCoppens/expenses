@@ -428,7 +428,8 @@ public class CsvTransactionParser : ICsvTransactionParser
         int DescriptionCol,
         int CategoryCol,
         int SubcategoryCol,
-        int TypeCol
+        int TypeCol,
+        int TransactionGroupCol = -1
     );
 
     private static bool TryFindStandardLayout(
@@ -457,8 +458,11 @@ public class CsvTransactionParser : ICsvTransactionParser
                     typeCol = FindColumnInRange(row, "Type", 0, row.Length);
                 }
 
+                // Optional: files exported before transaction groups existed don't have it.
+                var groupCol = FindColumnInRange(row, "TransactionGroup", 0, row.Length);
+
                 headerRowIndex = r;
-                columns = new StandardColumns(dateCol, amountCol, descCol, catCol, subCol, typeCol);
+                columns = new StandardColumns(dateCol, amountCol, descCol, catCol, subCol, typeCol, groupCol);
                 return true;
             }
         }
@@ -490,6 +494,7 @@ public class CsvTransactionParser : ICsvTransactionParser
             var rawCat = cols.CategoryCol >= 0 ? GetCell(row, cols.CategoryCol) : string.Empty;
             var rawSub = cols.SubcategoryCol >= 0 ? GetCell(row, cols.SubcategoryCol) : string.Empty;
             var rawType = cols.TypeCol >= 0 ? GetCell(row, cols.TypeCol) : string.Empty;
+            var rawGroup = cols.TransactionGroupCol >= 0 ? GetCell(row, cols.TransactionGroupCol) : string.Empty;
 
             if (!TryParseDate(rawDate, out var date))
             {
@@ -550,7 +555,8 @@ public class CsvTransactionParser : ICsvTransactionParser
                 Description: description,
                 Type: type,
                 CategoryName: category,
-                SubcategoryName: subcategory));
+                SubcategoryName: subcategory,
+                TransactionGroupName: string.IsNullOrWhiteSpace(rawGroup) ? null : rawGroup.Trim()));
         }
 
         return Result<CsvParseResult>.Success(new CsvParseResult(

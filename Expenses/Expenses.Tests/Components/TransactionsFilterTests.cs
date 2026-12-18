@@ -506,6 +506,50 @@ public sealed class TransactionsFilterTests : BunitTestContext
             m.Contains("(€300.00)"));
     }
 
+    [Fact]
+    public void Transactions_WithRefund_NetsExpensesShowsRefundBadgeAndPositiveAmount()
+    {
+        // Arrange: income 3000, dinner 800, friends pay back 700 -> expenses 100, net 2900
+        TransactionDto Make(string description, decimal amount, TransactionType type) => new(
+            Guid.NewGuid(), new DateOnly(2026, 11, 10), amount, description, type,
+            null, null, null, null, null, DateTime.UtcNow);
+
+        MockTransactionService.GetTransactionsAsync(DefaultUserId, Arg.Any<TransactionFilter>(), Arg.Any<CancellationToken>())
+            .Returns(Result<IReadOnlyList<TransactionDto>>.Success(
+            [
+                Make("Salary", 3000m, TransactionType.Income),
+                Make("Dinner", 800m, TransactionType.Expense),
+                Make("Friends pay back", 700m, TransactionType.Refund)
+            ]));
+
+        // Act
+        var cut = RenderComponent<Transactions>();
+
+        // Assert: summary bar
+        cut.Find("[data-testid='summary-total-expenses']").TextContent.Should().Contain("-€100.00");
+        cut.Markup.Should().NotContain("3,700.00", "a refund must not be added to total income");
+        cut.Markup.Should().Contain("€2,900.00");
+
+        // Assert: refund row
+        var refundRow = cut.FindAll("tbody tr").Single(r => r.TextContent.Contains("Friends pay back"));
+        refundRow.QuerySelector(".badge.bg-warning-subtle")!.TextContent.Should().Be("Refund");
+        refundRow.TextContent.Should().Contain("+€700.00");
+    }
+
+    [Fact]
+    public void Transactions_TypeFilter_OffersRefund()
+    {
+        var cut = RenderComponent<Transactions>();
+
+        cut.Find("#type-select").Click();
+        cut.Find($"#type-select-opt-{nameof(TransactionType.Refund)}").Change(true);
+
+        MockTransactionService.Received().GetTransactionsAsync(
+            DefaultUserId,
+            Arg.Is<TransactionFilter>(f => f.Type == TransactionType.Refund),
+            Arg.Any<CancellationToken>());
+    }
+
     #endregion
 
     #region Transactions Filter Change & Reset Interactions Tests
@@ -678,6 +722,29 @@ public sealed class TransactionsFilterTests : BunitTestContext
                 !f.IncludeUncategorized &&
                 f.CategoryIds != null && f.CategoryIds.Single() == categoryId &&
                 f.Type == TransactionType.Expense),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public void Transactions_WithRepeatedTypeQuery_SelectsExpenseAndRefund()
+    {
+        // Arrange: the Home category drill-down links to expenses and refunds together
+        var categoryId = Guid.NewGuid();
+        Services.GetRequiredService<NavigationManager>()
+            .NavigateTo($"transactions?startDate=all&categoryId={categoryId:D}&type=Expense&type=Refund");
+
+        // Act
+        RenderComponent<Transactions>();
+
+        // Assert
+        MockTransactionService.Received().GetTransactionsAsync(
+            DefaultUserId,
+            Arg.Is<TransactionFilter>(f =>
+                f.Type == null &&
+                f.Types != null &&
+                f.Types.Count == 2 &&
+                f.Types.Contains(TransactionType.Expense) &&
+                f.Types.Contains(TransactionType.Refund)),
             Arg.Any<CancellationToken>());
     }
 

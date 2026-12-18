@@ -10,6 +10,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<Transaction> Transactions => Set<Transaction>();
     public DbSet<CategoryRule> CategoryRules => Set<CategoryRule>();
+    public DbSet<TransactionGroup> TransactionGroups => Set<TransactionGroup>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {

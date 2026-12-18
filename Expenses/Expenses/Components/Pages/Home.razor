@@ -8,6 +8,7 @@
 @using Expenses.Models.DTOs
 @using Expenses.Models.Enums
 @using Expenses.Models.ViewModels
+@using Expenses.Components.Shared
 @using Expenses.Services.Dashboard
 
 @inject IDashboardService DashboardService
@@ -58,6 +59,15 @@
                 </div>
                 <div class="col-md-3 text-md-end">
                     <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="ResetFiltersAsync">Reset to This Month</button>
+                </div>
+                <div class="col-12">
+                    <TransactionGroupViewSwitch ViewMode="_viewMode" ViewModeChanged="OnViewModeChangedAsync" />
+                    @if (_summary is { TransactionGroupsBeyondPeriodCount: > 0 } hintSummary)
+                    {
+                        <span class="small text-muted ms-2" data-testid="transaction-groups-boundary-hint">
+                            @hintSummary.TransactionGroupsBeyondPeriodCount transaction @(hintSummary.TransactionGroupsBeyondPeriodCount == 1 ? "group extends" : "groups extend") beyond this period
+                        </span>
+                    }
                 </div>
             </div>
         </div>
@@ -124,7 +134,13 @@
                                 </span>
                             }
                         </div>
-                        <div class="h4 text-danger mb-1" data-testid="kpi-total-expenses">-@FormatCurrency(_summary.TotalExpenses)</div>
+                        <div class="h4 text-danger mb-1" data-testid="kpi-total-expenses">@FormatOutflow(_summary.TotalExpenses)</div>
+                        @if (_summary.RefundCount > 0)
+                        {
+                            <div class="small text-muted" data-testid="kpi-refunds">
+                                After @FormatCurrency(_summary.TotalRefunds) refunds (@_summary.RefundCount)
+                            </div>
+                        }
                         <div class="small text-muted">
                             @if (_summary.DailyAverageExpenses > 0m)
                             {
@@ -282,6 +298,12 @@
                                                         Monthly avg: @FormatCurrency(cat.MonthlyAverage) / mo
                                                     </div>
                                                 }
+                                                @if (cat.RefundSurplus > 0m)
+                                                {
+                                                    <div class="small text-warning-emphasis mt-1" data-testid="refund-surplus-@cat.CategoryName">
+                                                        Refunds exceeded spending by @FormatCurrency(cat.RefundSurplus)
+                                                    </div>
+                                                }
                                             </button>
 
                                             @if (isExpanded && cat.Subcategories.Count > 0)
@@ -306,6 +328,10 @@
                                                                         <span class="fw-medium">@sub.SubcategoryName</span>
                                                                     }
                                                                     <span class="text-muted ms-1">(@sub.TransactionCount)</span>
+                                                                    @if (sub.RefundSurplus > 0m)
+                                                                    {
+                                                                        <span class="text-warning-emphasis ms-1">refunds exceeded spending by @FormatCurrency(sub.RefundSurplus)</span>
+                                                                    }
                                                                 </div>
                                                                 <div>
                                                                     <span class="fw-semibold">@FormatCurrency(sub.TotalAmount)</span>
@@ -361,7 +387,8 @@
                                     @foreach (var trend in _summary.MonthlyTrends)
                                     {
                                         var incomeWidth = decimal.Round((trend.Income / maxVal) * 100m, 1, MidpointRounding.AwayFromZero).ToString("0.0", CultureInfo.InvariantCulture);
-                                        var expenseWidth = decimal.Round((trend.Expenses / maxVal) * 100m, 1, MidpointRounding.AwayFromZero).ToString("0.0", CultureInfo.InvariantCulture);
+                                        // Net expenses can be negative in a month with large refunds: draw no bar then.
+                                        var expenseWidth = decimal.Round((Math.Max(0m, trend.Expenses) / maxVal) * 100m, 1, MidpointRounding.AwayFromZero).ToString("0.0", CultureInfo.InvariantCulture);
                                         var savedClass = trend.Saved >= 0 ? "text-success" : "text-danger";
 
                                         <div>
@@ -381,7 +408,7 @@
                                                 <div class="progress flex-grow-1" style="height: 8px;">
                                                     <div class="progress-bar bg-danger" style="width: @expenseWidth%;"></div>
                                                 </div>
-                                                <span class="trend-amount text-muted">@FormatCurrency(trend.Expenses)</span>
+                                                <span class="trend-amount text-muted">@(trend.Expenses < 0m ? FormatOutflow(trend.Expenses) : FormatCurrency(trend.Expenses))</span>
                                             </div>
                                         </div>
                                     }
@@ -412,18 +439,19 @@
                                         {
                                             TransactionType.Income => "text-success",
                                             TransactionType.Expense => "text-danger",
+                                            TransactionType.Refund => "text-warning-emphasis",
                                             _ => "text-secondary"
                                         };
                                         var prefix = tx.Type switch
                                         {
-                                            TransactionType.Income => "+",
+                                            TransactionType.Income or TransactionType.Refund => "+",
                                             TransactionType.Expense => "-",
                                             _ => ""
                                         };
 
                                         <li class="list-group-item d-flex justify-content-between align-items-center">
                                             <div class="me-2 text-truncate">
-                                                <div class="fw-medium text-truncate">@tx.Description</div>
+                                                <div class="fw-medium text-truncate">@RenderDescription(tx)</div>
                                                 <div class="small text-muted">
                                                     @tx.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
                                                     @if (!string.IsNullOrEmpty(tx.CategoryName))
@@ -489,7 +517,7 @@
                                     {
                                         <li class="list-group-item d-flex justify-content-between align-items-center">
                                             <div class="me-2 text-truncate">
-                                                <div class="fw-medium text-truncate">@tx.Description</div>
+                                                <div class="fw-medium text-truncate">@RenderDescription(tx)</div>
                                                 <div class="small text-muted">
                                                     @tx.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
                                                     @if (!string.IsNullOrEmpty(tx.CategoryName))
@@ -538,6 +566,35 @@
     private readonly DashboardFilterViewModel _filterVm = new();
     private readonly HashSet<string> _expandedCategories = [];
     private CancellationTokenSource? _loadCts;
+
+    // Not remembered: every visit starts in the Transaction groups view.
+    private DashboardViewMode _viewMode = DashboardViewMode.TransactionGroups;
+
+    private async Task OnViewModeChangedAsync(DashboardViewMode viewMode)
+    {
+        _viewMode = viewMode;
+        await LoadDashboardAsync();
+    }
+
+    // A row that stands for a whole transaction group links to its members; a member shows its group's name.
+    private RenderFragment RenderDescription(TransactionDto tx) => __builder =>
+    {
+        if (tx.IsTransactionGroupRow && tx.TransactionGroupId is { } groupId)
+        {
+            <a href="@($"transactions?transactionGroupId={groupId:D}&startDate=all")"
+               class="text-decoration-none"
+               data-testid="transaction-group-entry-@tx.Description">@tx.Description</a>
+            <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle ms-1">@tx.TransactionGroupItemCount items</span>
+        }
+        else
+        {
+            <text>@tx.Description</text>
+            if (!string.IsNullOrEmpty(tx.TransactionGroupName))
+            {
+                <span class="badge bg-light text-secondary border ms-1" title="Transaction group">@tx.TransactionGroupName</span>
+            }
+        }
+    };
 
     protected override async Task OnInitializedAsync()
     {
@@ -596,6 +653,7 @@
                 _userId,
                 _filterVm.StartDate,
                 _filterVm.EndDate,
+                _viewMode,
                 ct);
 
             if (ct.IsCancellationRequested)
@@ -654,14 +712,16 @@
         }
     }
 
-    // Spending-by-category figures only count expenses, so drill-down links filter on Expense as well.
+    // Spending-by-category figures are expenses minus refunds, so drill-down links filter on both types.
     // A category without an id is the "Uncategorized" bucket.
+    private static readonly TransactionType[] SpendingTypes = [TransactionType.Expense, TransactionType.Refund];
+
     private string BuildCategoryTransactionsUrl(Guid? categoryId) =>
         categoryId.HasValue
-            ? BuildTransactionsUrl(categoryId: categoryId, type: TransactionType.Expense)
-            : BuildTransactionsUrl(type: TransactionType.Expense, uncategorized: true);
+            ? BuildTransactionsUrl(categoryId: categoryId, types: SpendingTypes)
+            : BuildTransactionsUrl(types: SpendingTypes, uncategorized: true);
 
-    private string BuildTransactionsUrl(Guid? categoryId = null, TransactionType? type = null, bool uncategorized = false)
+    private string BuildTransactionsUrl(Guid? categoryId = null, IReadOnlyList<TransactionType>? types = null, bool uncategorized = false)
     {
         List<string> queryParts = [];
 
@@ -689,9 +749,9 @@
             queryParts.Add("uncategorized=true");
         }
 
-        if (type.HasValue)
+        foreach (var type in types ?? [])
         {
-            queryParts.Add($"type={type.Value}");
+            queryParts.Add($"type={type}");
         }
 
         return queryParts.Count > 0
@@ -704,6 +764,9 @@
 
     private static string FormatCurrency(decimal amount) =>
         $"€{amount.ToString("N2", CultureInfo.InvariantCulture)}";
+
+    // An expense total shown as an outflow ("-€x"); a negative net (refunds exceed expenses) shows as "+€x".
+    private static string FormatOutflow(decimal amount) => FormatSignedCurrency(-amount);
 
     private static string FormatSignedCurrency(decimal amount) =>
         amount >= 0m

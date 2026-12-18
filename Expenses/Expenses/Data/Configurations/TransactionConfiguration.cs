@@ -47,5 +47,11 @@ public class TransactionConfiguration : IEntityTypeConfiguration<Transaction>
             .WithMany()
             .HasForeignKey(t => t.SubcategoryId)
             .OnDelete(DeleteBehavior.Restrict);
+
+        // Deleting (dissolving) a group never deletes its transactions.
+        builder.HasOne(t => t.TransactionGroup)
+            .WithMany(g => g.Transactions)
+            .HasForeignKey(t => t.TransactionGroupId)
+            .OnDelete(DeleteBehavior.SetNull);
     }
 }

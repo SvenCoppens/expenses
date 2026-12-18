@@ -56,6 +56,43 @@ public class JsonTransactionParserTests
         parsed.Transactions[1].CategoryName.Should().Be("Paycheck");
     }
 
+    [Theory]
+    [InlineData("\"Refund\"")]
+    [InlineData("\"refund\"")]
+    [InlineData("4")]
+    public async Task ParseAsync_PlainFormatRefundType_ParsesAsRefund(string typeValue)
+    {
+        var json = $$"""
+            [
+              { "date": "2026-11-12", "amount": 700, "description": "Friends pay back", "type": {{typeValue}}, "category": "Food" }
+            ]
+            """;
+
+        var result = await _parser.ParseAsync(json);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Transactions.Should().ContainSingle()
+            .Which.Type.Should().Be(TransactionType.Refund);
+    }
+
+    [Fact]
+    public async Task ParseAsync_PlainFormatTransactionGroup_IsReadAndOptional()
+    {
+        var json = """
+            [
+              { "date": "2026-05-02", "amount": 400, "description": "Hotel", "type": "Expense", "transactionGroup": " Barcelona " },
+              { "date": "2026-05-04", "amount": 9, "description": "Lunch", "type": "Expense" }
+            ]
+            """;
+
+        var result = await _parser.ParseAsync(json);
+
+        result.IsSuccess.Should().BeTrue();
+        var transactions = result.Value!.Transactions;
+        transactions.Single(t => t.Description == "Hotel").TransactionGroupName.Should().Be("Barcelona");
+        transactions.Single(t => t.Description == "Lunch").TransactionGroupName.Should().BeNull();
+    }
+
     [Fact]
     public async Task ParseAsync_WrapperObjectWithTransactionsArray_Succeeds()
     {

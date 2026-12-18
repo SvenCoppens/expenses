@@ -6,6 +6,7 @@ using Expenses.Models.DTOs;
 using Expenses.Models.Entities;
 using Expenses.Models.Enums;
 using Expenses.Services.Rules;
+using Expenses.Services.TransactionGroups;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -84,7 +85,8 @@ public class VisaEnrichmentService(
                     r.CategoryId,
                     r.Category != null ? r.Category.Name : string.Empty,
                     r.SubcategoryId,
-                    r.Subcategory != null ? r.Subcategory.Name : null))
+                    r.Subcategory != null ? r.Subcategory.Name : null,
+                    r.MarkAsRefund))
                 .ToListAsync(cancellationToken);
 
             // Compute overall date range for settlement matching + duplicate detection
@@ -130,7 +132,9 @@ public class VisaEnrichmentService(
                 var windowEnd = monthStart.AddMonths(1).AddDays(25);
 
                 var candidatesInWindow = existingTransactions
+                    // Incoming money (income, refunds) can never be the bank payment that settles the card.
                     .Where(t => t.Type != TransactionType.Income &&
+                                t.Type != TransactionType.Refund &&
                                 t.Date >= monthStart &&
                                 t.Date <= windowEnd &&
                                 !claimedSettlementIds.Contains(t.Id))
@@ -191,6 +195,7 @@ public class VisaEnrichmentService(
                 Guid? subcategoryId = null;
                 string? subcategoryName = null;
                 string? matchedRuleName = null;
+                var type = tx.Type;
 
                 if (rules.Count > 0)
                 {
@@ -205,6 +210,7 @@ public class VisaEnrichmentService(
                         subcategoryId = ruleMatch.SubcategoryId;
                         subcategoryName = ruleMatch.SubcategoryName;
                         matchedRuleName = ruleMatch.RuleName;
+                        type = ruleMatch.ResolveType(tx.Type);
                     }
                 }
 
@@ -220,7 +226,7 @@ public class VisaEnrichmentService(
                     Month: tx.Month,
                     Date: tx.Date,
                     Amount: tx.Amount,
-                    Type: tx.Type,
+                    Type: type,
                     Description: tx.Description,
                     Notes: tx.Notes,
                     ProposedCategoryId: categoryId,
@@ -278,6 +284,7 @@ public class VisaEnrichmentService(
             await using var dbTransaction = await context.Database.BeginTransactionAsync(cancellationToken);
 
             var convertedCount = 0;
+            var groupsToCheck = new List<Guid>();
 
             if (hasSettlements)
             {
@@ -308,6 +315,13 @@ public class VisaEnrichmentService(
                     {
                         tx.Type = TransactionType.Transfer;
                         convertedCount++;
+                    }
+
+                    // A transfer can't be in a transaction group.
+                    if (tx.TransactionGroupId is { } groupId)
+                    {
+                        tx.TransactionGroupId = null;
+                        groupsToCheck.Add(groupId);
                     }
                 }
             }
@@ -370,6 +384,7 @@ public class VisaEnrichmentService(
             }
 
             await context.SaveChangesAsync(cancellationToken);
+            await TransactionGroupCleanup.DeleteEmptyGroupsAsync(context, userId, groupsToCheck, cancellationToken);
             await dbTransaction.CommitAsync(cancellationToken);
 
             logger.LogInformation(

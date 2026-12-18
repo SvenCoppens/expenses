@@ -39,7 +39,9 @@ public sealed record CategoryRuleTransferItem(
     decimal? MinAmount,
     decimal? MaxAmount,
     string CategoryName,
-    string? SubcategoryName
+    string? SubcategoryName,
+    // Missing in files exported before refund rules existed: those import as false.
+    bool MarkAsRefund = false
 );
 
 public sealed record CategoryTransferExportResult(

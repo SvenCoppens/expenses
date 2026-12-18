@@ -298,4 +298,287 @@ public sealed class DashboardServiceTests : IDisposable
         summary.LargestExpenses[0].Description.Should().Be("Landlord");
         summary.LargestExpenses[0].Amount.Should().Be(500m);
     }
+
+    #region Refunds
+
+    [Fact]
+    public async Task GetDashboardSummaryAsync_RefundReducesCategorySpendAndIsNotIncome()
+    {
+        // Arrange: €800 restaurant bill paid up front, friends pay back €700.
+        var userId = await SeedUserAsync();
+        var food = await SeedCategoryAsync(userId, "Food");
+        var restaurant = await SeedCategoryAsync(userId, "Restaurant", food.Id);
+        var housing = await SeedCategoryAsync(userId, "Housing");
+
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 1), 3000m, "Salary", TransactionType.Income);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 2), 900m, "Rent", TransactionType.Expense, housing.Id);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 10), 800m, "Dinner", TransactionType.Expense, food.Id, restaurant.Id);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 12), 700m, "Friends pay back", TransactionType.Refund, food.Id, restaurant.Id);
+
+        // Act
+        var result = await _sut.GetDashboardSummaryAsync(userId, new DateOnly(2026, 11, 1), new DateOnly(2026, 11, 30));
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        var summary = result.Value!;
+
+        summary.TotalIncome.Should().Be(3000m, "a refund is not income");
+        summary.TotalExpenses.Should().Be(1000m, "900 rent + 800 dinner - 700 refund");
+        summary.NetSaved.Should().Be(2000m);
+        summary.SavingsRatePercent.Should().Be(66.7m);
+        summary.TotalRefunds.Should().Be(700m);
+        summary.RefundCount.Should().Be(1);
+        summary.ExpenseCount.Should().Be(2);
+        summary.IncomeCount.Should().Be(1);
+
+        var foodBreakdown = summary.CategoryBreakdown.Single(c => c.CategoryName == "Food");
+        foodBreakdown.TotalAmount.Should().Be(100m);
+        foodBreakdown.Percentage.Should().Be(10.0m);
+        foodBreakdown.RefundSurplus.Should().Be(0m);
+        foodBreakdown.Subcategories.Should().ContainSingle()
+            .Which.TotalAmount.Should().Be(100m);
+
+        summary.CategoryBreakdown.Single(c => c.CategoryName == "Housing").Percentage.Should().Be(90.0m);
+
+        summary.TopMerchants.Should().NotContain(m => m.MerchantName == "Friends pay back");
+        summary.LargestExpenses.Should().NotContain(t => t.Type == TransactionType.Refund);
+    }
+
+    [Fact]
+    public async Task GetDashboardSummaryAsync_RefundLargerThanCategorySpend_ClampsCategoryAndReportsSurplus()
+    {
+        // Arrange: expense was paid last month, only the reimbursement falls in this period.
+        var userId = await SeedUserAsync();
+        var food = await SeedCategoryAsync(userId, "Food");
+        var housing = await SeedCategoryAsync(userId, "Housing");
+
+        await SeedTransactionAsync(userId, new DateOnly(2026, 12, 3), 500m, "Rent", TransactionType.Expense, housing.Id);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 12, 4), 50m, "Lunch", TransactionType.Expense, food.Id);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 12, 5), 300m, "Payback November dinner", TransactionType.Refund, food.Id);
+
+        // Act
+        var result = await _sut.GetDashboardSummaryAsync(userId, new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 31));
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        var summary = result.Value!;
+
+        summary.TotalExpenses.Should().Be(250m, "the period total is netted but not clamped per category");
+
+        var foodBreakdown = summary.CategoryBreakdown.Single(c => c.CategoryName == "Food");
+        foodBreakdown.TotalAmount.Should().Be(0m);
+        foodBreakdown.Percentage.Should().Be(0m);
+        foodBreakdown.RefundSurplus.Should().Be(250m);
+
+        var housingBreakdown = summary.CategoryBreakdown.Single(c => c.CategoryName == "Housing");
+        housingBreakdown.TotalAmount.Should().Be(500m);
+        housingBreakdown.Percentage.Should().Be(100.0m, "percentages are taken of the clamped category amounts");
+        summary.CategoryBreakdown[0].CategoryName.Should().Be("Housing");
+    }
+
+    [Fact]
+    public async Task GetDashboardSummaryAsync_OnlyRefundsInPeriod_TotalExpensesIsNegative()
+    {
+        var userId = await SeedUserAsync();
+        await SeedTransactionAsync(userId, new DateOnly(2026, 12, 5), 120m, "Shop return", TransactionType.Refund);
+
+        var result = await _sut.GetDashboardSummaryAsync(userId, new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 31));
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.TotalExpenses.Should().Be(-120m);
+        result.Value.NetSaved.Should().Be(120m);
+        result.Value.DailyAverageExpenses.Should().Be(0m);
+        result.Value.CategoryBreakdown.Should().ContainSingle()
+            .Which.RefundSurplus.Should().Be(120m);
+    }
+
+    [Fact]
+    public async Task GetDashboardSummaryAsync_UncategorizedRefund_CountsAsRowToReviewAndReducesAmount()
+    {
+        var userId = await SeedUserAsync();
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 3), 200m, "Unknown shop", TransactionType.Expense);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 8), 50m, "Partial refund", TransactionType.Refund);
+
+        var result = await _sut.GetDashboardSummaryAsync(userId, new DateOnly(2026, 11, 1), new DateOnly(2026, 11, 30));
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.UncategorizedCount.Should().Be(2);
+        result.Value.UncategorizedAmount.Should().Be(150m);
+        var uncategorized = result.Value.CategoryBreakdown.Should().ContainSingle().Subject;
+        uncategorized.CategoryName.Should().Be("Uncategorized");
+        uncategorized.TotalAmount.Should().Be(150m);
+        uncategorized.TransactionCount.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task GetDashboardSummaryAsync_MonthlyTrends_NetRefundsPerMonth()
+    {
+        var userId = await SeedUserAsync();
+        await SeedTransactionAsync(userId, new DateOnly(2026, 10, 1), 2000m, "Oct Salary", TransactionType.Income);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 10, 20), 800m, "Oct Dinner", TransactionType.Expense);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 1), 2000m, "Nov Salary", TransactionType.Income);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 5), 300m, "Nov Groceries", TransactionType.Expense);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 6), 700m, "Oct Dinner payback", TransactionType.Refund);
+
+        var result = await _sut.GetDashboardSummaryAsync(userId, new DateOnly(2026, 10, 1), new DateOnly(2026, 11, 30));
+
+        result.IsSuccess.Should().BeTrue();
+        var trends = result.Value!.MonthlyTrends;
+        trends.Should().HaveCount(2);
+        trends[0].Income.Should().Be(2000m);
+        trends[0].Expenses.Should().Be(800m);
+        trends[0].Saved.Should().Be(1200m);
+        trends[1].Income.Should().Be(2000m, "the refund is not income");
+        trends[1].Expenses.Should().Be(-400m, "300 expense - 700 refund");
+        trends[1].Saved.Should().Be(2400m);
+        result.Value.AverageMonthlyExpenses.Should().Be(200m);
+    }
+
+    [Fact]
+    public async Task GetDashboardSummaryAsync_PeriodComparison_NetsRefundsInPreviousPeriod()
+    {
+        var userId = await SeedUserAsync();
+
+        // October (previous): expenses 1000 - refund 200 = 800
+        await SeedTransactionAsync(userId, new DateOnly(2026, 10, 1), 2000m, "Oct Salary", TransactionType.Income);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 10, 15), 1000m, "Oct Rent", TransactionType.Expense);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 10, 20), 200m, "Oct Refund", TransactionType.Refund);
+
+        // November (current): expenses 1000 - refund 600 = 400
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 1), 2000m, "Nov Salary", TransactionType.Income);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 15), 1000m, "Nov Rent", TransactionType.Expense);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 11, 20), 600m, "Nov Refund", TransactionType.Refund);
+
+        var result = await _sut.GetDashboardSummaryAsync(userId, new DateOnly(2026, 11, 1), new DateOnly(2026, 11, 30));
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.TotalExpenses.Should().Be(400m);
+        var comp = result.Value.Comparison!;
+        comp.PreviousIncome.Should().Be(2000m);
+        comp.PreviousExpenses.Should().Be(800m);
+        comp.PreviousNetSaved.Should().Be(1200m);
+        comp.ExpensesDeltaPercent.Should().Be(-50.0m);
+    }
+
+    #endregion
+
+    #region Transaction groups
+
+    private async Task<Guid> SeedTransactionGroupAsync(
+        string userId,
+        string name,
+        params (DateOnly Date, decimal Amount, string Description, TransactionType Type, Guid? CategoryId)[] members)
+    {
+        await using var ctx = await _fixture.CreateContextAsync();
+        var group = new TransactionGroup { UserId = userId, Name = name };
+        ctx.TransactionGroups.Add(group);
+        foreach (var m in members)
+        {
+            ctx.Transactions.Add(new Transaction
+            {
+                UserId = userId,
+                Date = m.Date,
+                Amount = m.Amount,
+                Description = m.Description,
+                Type = m.Type,
+                CategoryId = m.CategoryId,
+                TransactionGroup = group
+            });
+        }
+        await ctx.SaveChangesAsync();
+        return group.Id;
+    }
+
+    [Fact]
+    public async Task GetDashboardSummaryAsync_TransactionGroupsView_CountsGroupOnceInGroupDateMonthWithEffectiveCategory()
+    {
+        // Arrange: a May trip whose payback arrives in June.
+        var userId = await SeedUserAsync();
+        var travel = await SeedCategoryAsync(userId, "Travel");
+        var food = await SeedCategoryAsync(userId, "Food");
+        var groupId = await SeedTransactionGroupAsync(userId, "Barcelona",
+            (new DateOnly(2026, 5, 1), 120m, "Tapas", TransactionType.Expense, food.Id),
+            (new DateOnly(2026, 5, 2), 400m, "Hotel", TransactionType.Expense, travel.Id),
+            (new DateOnly(2026, 6, 3), 60m, "Payback", TransactionType.Refund, null));
+
+        // Act
+        var may = await _sut.GetDashboardSummaryAsync(userId, new DateOnly(2026, 5, 1), new DateOnly(2026, 5, 31));
+        var june = await _sut.GetDashboardSummaryAsync(userId, new DateOnly(2026, 6, 1), new DateOnly(2026, 6, 30));
+
+        // Assert
+        may.IsSuccess.Should().BeTrue();
+        may.Value!.ViewMode.Should().Be(DashboardViewMode.TransactionGroups);
+        may.Value.TotalExpenses.Should().Be(460m);
+        may.Value.CategoryBreakdown.Should().ContainSingle().Which.CategoryName.Should().Be("Travel");
+        may.Value.TransactionGroupsBeyondPeriodCount.Should().Be(1);
+        var entry = may.Value.RecentTransactions.Should().ContainSingle().Subject;
+        entry.Id.Should().Be(groupId);
+        entry.IsTransactionGroupRow.Should().BeTrue();
+        entry.TransactionGroupItemCount.Should().Be(3);
+        entry.Description.Should().Be("Barcelona");
+
+        june.Value!.TotalExpenses.Should().Be(0m, "the June payback is already counted in the May group");
+        june.Value.TotalRefunds.Should().Be(0m);
+        june.Value.TransactionGroupsBeyondPeriodCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task GetDashboardSummaryAsync_ItemsView_CountsEachMemberOnItsOwnDate()
+    {
+        var userId = await SeedUserAsync();
+        var travel = await SeedCategoryAsync(userId, "Travel");
+        var food = await SeedCategoryAsync(userId, "Food");
+        await SeedTransactionGroupAsync(userId, "Barcelona",
+            (new DateOnly(2026, 5, 1), 120m, "Tapas", TransactionType.Expense, food.Id),
+            (new DateOnly(2026, 5, 2), 400m, "Hotel", TransactionType.Expense, travel.Id),
+            (new DateOnly(2026, 6, 3), 60m, "Payback", TransactionType.Refund, travel.Id));
+
+        var may = await _sut.GetDashboardSummaryAsync(userId, new DateOnly(2026, 5, 1), new DateOnly(2026, 5, 31), DashboardViewMode.Items);
+        var june = await _sut.GetDashboardSummaryAsync(userId, new DateOnly(2026, 6, 1), new DateOnly(2026, 6, 30), DashboardViewMode.Items);
+
+        may.Value!.ViewMode.Should().Be(DashboardViewMode.Items);
+        may.Value.TotalExpenses.Should().Be(520m);
+        may.Value.CategoryBreakdown.Should().HaveCount(2);
+        may.Value.RecentTransactions.Should().HaveCount(2)
+            .And.OnlyContain(t => t.TransactionGroupName == "Barcelona" && !t.IsTransactionGroupRow);
+        june.Value!.TotalExpenses.Should().Be(-60m);
+        june.Value.TotalRefunds.Should().Be(60m);
+    }
+
+    [Fact]
+    public async Task GetDashboardSummaryAsync_TransactionGroupWithNegativeNet_CountsAsRefund()
+    {
+        // A group that got more back than it cost (e.g. a deposit returned with interest).
+        var userId = await SeedUserAsync();
+        await SeedTransactionGroupAsync(userId, "Deposit",
+            (new DateOnly(2026, 5, 1), 100m, "Deposit paid", TransactionType.Expense, null),
+            (new DateOnly(2026, 5, 20), 150m, "Deposit back", TransactionType.Refund, null));
+
+        var result = await _sut.GetDashboardSummaryAsync(userId, new DateOnly(2026, 5, 1), new DateOnly(2026, 5, 31));
+
+        result.Value!.TotalExpenses.Should().Be(-50m);
+        result.Value.TotalRefunds.Should().Be(150m, "the refunds total sums the real refund transactions behind the entries");
+        result.Value.LargestExpenses.Should().BeEmpty();
+        result.Value.TransactionGroupsBeyondPeriodCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task GetDashboardSummaryAsync_BothViews_AgreeOverAllTime()
+    {
+        var userId = await SeedUserAsync();
+        await SeedTransactionAsync(userId, new DateOnly(2026, 4, 1), 2000m, "Salary", TransactionType.Income);
+        await SeedTransactionAsync(userId, new DateOnly(2026, 4, 5), 80m, "Groceries", TransactionType.Expense);
+        await SeedTransactionGroupAsync(userId, "Barcelona",
+            (new DateOnly(2026, 5, 2), 400m, "Hotel", TransactionType.Expense, null),
+            (new DateOnly(2026, 6, 3), 60m, "Payback", TransactionType.Refund, null));
+
+        var groups = await _sut.GetDashboardSummaryAsync(userId);
+        var items = await _sut.GetDashboardSummaryAsync(userId, viewMode: DashboardViewMode.Items);
+
+        groups.Value!.TotalExpenses.Should().Be(420m);
+        items.Value!.TotalExpenses.Should().Be(groups.Value.TotalExpenses);
+        items.Value.TotalIncome.Should().Be(groups.Value.TotalIncome);
+    }
+
+    #endregion
 }

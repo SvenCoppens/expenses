@@ -1,3 +1,5 @@
+using Expenses.Models.Enums;
+
 namespace Expenses.Models.DTOs;
 
 public sealed record DashboardSummaryDto(
@@ -24,7 +26,13 @@ public sealed record DashboardSummaryDto(
     IReadOnlyList<MonthlyTrendDto> MonthlyTrends,
     IReadOnlyList<MerchantSpendingDto> TopMerchants,
     IReadOnlyList<TransactionDto> LargestExpenses,
-    IReadOnlyList<TransactionDto> RecentTransactions
+    IReadOnlyList<TransactionDto> RecentTransactions,
+    // Sum of Refund transactions in the period; already subtracted from TotalExpenses.
+    decimal TotalRefunds = 0m,
+    int RefundCount = 0,
+    DashboardViewMode ViewMode = DashboardViewMode.TransactionGroups,
+    // Groups with members both inside and outside the period: their totals differ between the two views.
+    int TransactionGroupsBeyondPeriodCount = 0
 );
 
 public sealed record PeriodComparisonDto(
@@ -44,7 +52,9 @@ public sealed record CategorySpendingDto(
     decimal Percentage,
     decimal MonthlyAverage,
     int TransactionCount,
-    IReadOnlyList<SubcategorySpendingDto> Subcategories
+    IReadOnlyList<SubcategorySpendingDto> Subcategories,
+    // Amount by which refunds exceeded spending in the period. TotalAmount is clamped at 0 when this is > 0.
+    decimal RefundSurplus = 0m
 );
 
 public sealed record SubcategorySpendingDto(
@@ -54,7 +64,8 @@ public sealed record SubcategorySpendingDto(
     decimal TotalAmount,
     decimal PercentageOfParent,
     decimal PercentageOfTotalExpenses,
-    int TransactionCount
+    int TransactionCount,
+    decimal RefundSurplus = 0m
 );
 
 public sealed record MonthlyTrendDto(

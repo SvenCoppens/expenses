@@ -17,6 +17,12 @@ public class CategoryRule
     public decimal? MaxAmount { get; set; }
     public Guid CategoryId { get; set; }
     public Guid? SubcategoryId { get; set; }
+
+    /// <summary>
+    /// When true, a matching Income transaction becomes a Refund (money paid back). Ignored for other types.
+    /// </summary>
+    public bool MarkAsRefund { get; set; }
+
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 
     // Navigation properties

@@ -23,6 +23,71 @@ public class CategoryRuleServiceTests : IClassFixture<SqliteTestDbFixture>
         new(_fixture.Factory, NullLogger<CategoryRuleService>.Instance);
 
     [Fact]
+    public async Task CreateRuleAsync_MarkAsRefundWithExpenseFilter_IsRejected()
+    {
+        var userId = "rule-refund-invalid-" + Guid.NewGuid();
+        var food = new Category { UserId = userId, Name = "Food", DisplayOrder = 1 };
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.Users.Add(new ApplicationUser { Id = userId, UserName = userId, Email = $"{userId}@test.local" });
+            ctx.Categories.Add(food);
+            await ctx.SaveChangesAsync();
+        }
+
+        var result = await CreateService().CreateRuleAsync(userId, new CreateCategoryRuleRequest(
+            "Tikkie", RuleMatchField.Description, RuleMatchType.Contains, "TIKKIE", food.Id,
+            TransactionTypeFilter: TransactionType.Expense, MarkAsRefund: true));
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be("INVALID_REFUND_RULE");
+    }
+
+    [Fact]
+    public async Task ApplyRulesToExistingTransactionsAsync_MarkAsRefundRule_TurnsIncomeIntoCategorizedRefund()
+    {
+        // Arrange
+        var userId = "rule-refund-apply-" + Guid.NewGuid();
+        var food = new Category { UserId = userId, Name = "Food", DisplayOrder = 1 };
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.Users.Add(new ApplicationUser { Id = userId, UserName = userId, Email = $"{userId}@test.local" });
+            ctx.Categories.Add(food);
+            ctx.Transactions.AddRange(
+                new Transaction
+                {
+                    UserId = userId, Date = new DateOnly(2026, 11, 20), Amount = 25m,
+                    Description = "TIKKIE Jan dinner", Type = TransactionType.Income
+                },
+                new Transaction
+                {
+                    UserId = userId, Date = new DateOnly(2026, 11, 21), Amount = 80m,
+                    Description = "TIKKIE payment to Jan", Type = TransactionType.Expense
+                });
+            await ctx.SaveChangesAsync();
+        }
+
+        var service = CreateService();
+        var rule = await service.CreateRuleAsync(userId, new CreateCategoryRuleRequest(
+            "Tikkie", RuleMatchField.Description, RuleMatchType.Contains, "TIKKIE", food.Id, MarkAsRefund: true));
+        rule.IsSuccess.Should().BeTrue();
+        rule.Value!.MarkAsRefund.Should().BeTrue();
+
+        // Act
+        var applyResult = await service.ApplyRulesToExistingTransactionsAsync(userId);
+
+        // Assert
+        applyResult.IsSuccess.Should().BeTrue();
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            var txs = await ctx.Transactions.Where(t => t.UserId == userId).OrderBy(t => t.Date).ToListAsync();
+            txs[0].Type.Should().Be(TransactionType.Refund);
+            txs[0].CategoryId.Should().Be(food.Id);
+            txs[1].Type.Should().Be(TransactionType.Expense, "outgoing payments are never changed");
+            txs[1].CategoryId.Should().Be(food.Id);
+        }
+    }
+
+    [Fact]
     public async Task CreateAndMoveRules_MaintainsPriorityOrder_AndEvaluatesHighestImportanceFirst()
     {
         // Arrange

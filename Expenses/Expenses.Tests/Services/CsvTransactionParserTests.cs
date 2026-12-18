@@ -104,6 +104,30 @@ public class CsvTransactionParserTests
     }
 
     [Fact]
+    public async Task ParseAsync_StandardSingleTableCsv_RefundTypeIsCaseInsensitive()
+    {
+        // Arrange
+        const string csv = """
+            Date,Amount,Description,Category,Subcategory,TransactionType
+            2026-11-12,700.00,Friends pay back,Food,Restaurant,refund
+            2026-11-13,25.00,Shop return,Clothing,,REFUND
+            """;
+
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(csv));
+
+        // Act
+        var result = await _parser.ParseAsync(stream);
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Warnings.Should().BeEmpty();
+        result.Value.Transactions.Should().HaveCount(2);
+        result.Value.Transactions.Should().OnlyContain(t => t.Type == TransactionType.Refund);
+        result.Value.Transactions[0].CategoryName.Should().Be("Food");
+        result.Value.Transactions[0].SubcategoryName.Should().Be("Restaurant");
+    }
+
+    [Fact]
     public async Task ParseAsync_WithMalformedRow_CollectsWarningAndContinues()
     {
         // Arrange

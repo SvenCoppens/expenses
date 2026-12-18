@@ -89,7 +89,8 @@ public class PayPalEnrichmentService(
                     r.CategoryId,
                     r.Category != null ? r.Category.Name : string.Empty,
                     r.SubcategoryId,
-                    r.Subcategory != null ? r.Subcategory.Name : null))
+                    r.Subcategory != null ? r.Subcategory.Name : null,
+                    r.MarkAsRefund))
                 .ToListAsync(cancellationToken);
 
             // Build all eligible (tx, activity, dateDiff) pairs and greedily match 1-to-1 by closest date
@@ -138,6 +139,7 @@ public class PayPalEnrichmentService(
                 Guid? proposedSubId = null;
                 string? proposedSubName = null;
                 string? matchedRuleName = null;
+                TransactionType? proposedType = null;
 
                 var canRecategorize = !onlyRecategorizeUncategorized ||
                                       tx.CategoryId is null ||
@@ -156,6 +158,9 @@ public class PayPalEnrichmentService(
                         proposedSubId = ruleMatch.SubcategoryId;
                         proposedSubName = ruleMatch.SubcategoryName;
                         matchedRuleName = ruleMatch.RuleName;
+
+                        var resolvedType = ruleMatch.ResolveType(tx.Type);
+                        proposedType = resolvedType != tx.Type ? resolvedType : null;
                     }
                 }
 
@@ -175,7 +180,8 @@ public class PayPalEnrichmentService(
                     MatchedRuleName: matchedRuleName,
                     MerchantName: act.MerchantName,
                     ProposedNotes: proposedNotes,
-                    SelectedByDefault: true));
+                    SelectedByDefault: true,
+                    ProposedType: proposedType));
             }
 
             matchedRows = matchedRows
@@ -255,6 +261,12 @@ public class PayPalEnrichmentService(
                     tx.CategoryId = item.NewCategoryId.Value;
                     tx.SubcategoryId = item.NewSubcategoryId;
                     categorizedCount++;
+                }
+
+                // A "mark as refund" rule only ever turns incoming money into a refund.
+                if (item.NewType == TransactionType.Refund && tx.Type == TransactionType.Income)
+                {
+                    tx.Type = TransactionType.Refund;
                 }
 
                 enrichedCount++;

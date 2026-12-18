@@ -24,7 +24,8 @@ public static class CategoryRuleEvaluator
                     rule.CategoryId,
                     rule.CategoryName,
                     rule.SubcategoryId,
-                    rule.SubcategoryName);
+                    rule.SubcategoryName,
+                    rule.MarkAsRefund);
             }
         }
 

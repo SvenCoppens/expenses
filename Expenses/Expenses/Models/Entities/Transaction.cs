@@ -14,9 +14,14 @@ public class Transaction
     public Guid? CategoryId { get; set; }
     public Guid? SubcategoryId { get; set; }
     public string? Notes { get; set; }
+
+    /// <summary>The transaction group this expense or refund belongs to (at most one).</summary>
+    public Guid? TransactionGroupId { get; set; }
+
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 
     // Navigation properties
     public Category? Category { get; set; }
     public Category? Subcategory { get; set; }
+    public TransactionGroup? TransactionGroup { get; set; }
 }

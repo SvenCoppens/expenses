@@ -153,6 +153,10 @@
                                                     {
                                                         <span class="badge bg-info text-dark">Transfer</span>
                                                     }
+                                                    else if (row.Transaction.Type == TransactionType.Refund)
+                                                    {
+                                                        <span class="badge bg-warning text-dark">Refund</span>
+                                                    }
                                                     else
                                                     {
                                                         <span class="badge bg-danger">Expense</span>

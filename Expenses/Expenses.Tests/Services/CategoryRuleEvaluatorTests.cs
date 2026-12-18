@@ -128,4 +128,34 @@ public class CategoryRuleEvaluatorTests
     {
         CategoryRuleEvaluator.NormalizeWhitespace(input).Should().Be(expected);
     }
+
+    [Theory]
+    [InlineData(TransactionType.Income, TransactionType.Refund)]
+    [InlineData(TransactionType.Expense, TransactionType.Expense)]
+    [InlineData(TransactionType.Transfer, TransactionType.Transfer)]
+    [InlineData(TransactionType.Refund, TransactionType.Refund)]
+    public void Evaluate_MarkAsRefundRule_TurnsOnlyIncomeIntoRefund(TransactionType type, TransactionType expected)
+    {
+        // Arrange
+        var rule = CreateRule("TIKKIE") with { MarkAsRefund = true };
+        var candidate = new RuleMatchCandidate("Tikkie Jan dinner", Recipient: null, Notes: null, type, 25m);
+
+        // Act
+        var match = CategoryRuleEvaluator.Evaluate([rule], candidate);
+
+        // Assert
+        match.Should().NotBeNull();
+        match!.MarkAsRefund.Should().BeTrue();
+        match.ResolveType(type).Should().Be(expected);
+    }
+
+    [Fact]
+    public void Evaluate_RuleWithoutMarkAsRefund_KeepsIncome()
+    {
+        var match = CategoryRuleEvaluator.Evaluate(
+            [CreateRule("TIKKIE")],
+            new RuleMatchCandidate("Tikkie Jan dinner", Recipient: null, Notes: null, TransactionType.Income, 25m));
+
+        match!.ResolveType(TransactionType.Income).Should().Be(TransactionType.Income);
+    }
 }

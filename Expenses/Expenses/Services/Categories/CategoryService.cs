@@ -458,6 +458,15 @@ public partial class CategoryService(
                 .Where(r => r.UserId == userId && r.SubcategoryId == subcategory.Id)
                 .ToListAsync(cancellationToken);
 
+            var transactionGroups = await context.TransactionGroups
+                .Where(g => g.UserId == userId && g.SubcategoryId == subcategory.Id)
+                .ToListAsync(cancellationToken);
+
+            foreach (var transactionGroup in transactionGroups)
+            {
+                transactionGroup.CategoryId = newParent.Id;
+            }
+
             subcategory.ParentCategoryId = newParent.Id;
             subcategory.DisplayOrder = targetSiblings.Select(s => s.DisplayOrder).DefaultIfEmpty(0).Max() + 1;
 
@@ -609,6 +618,23 @@ public partial class CategoryService(
                 }
 
                 rule.CategoryId = newParent.Id;
+            }
+
+            // Transaction groups with a category override follow the same move.
+            var transactionGroups = await context.TransactionGroups
+                .Where(g => g.UserId == userId &&
+                            (g.CategoryId == category.Id ||
+                             (g.SubcategoryId.HasValue && liftedIds.Contains(g.SubcategoryId.Value))))
+                .ToListAsync(cancellationToken);
+
+            foreach (var transactionGroup in transactionGroups)
+            {
+                if (transactionGroup.SubcategoryId is null || !liftedIds.Contains(transactionGroup.SubcategoryId.Value))
+                {
+                    transactionGroup.SubcategoryId = category.Id;
+                }
+
+                transactionGroup.CategoryId = newParent.Id;
             }
 
             // One SaveChanges call => one database transaction: the move is all-or-nothing.

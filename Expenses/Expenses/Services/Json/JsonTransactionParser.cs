@@ -96,6 +96,8 @@ public sealed class JsonTransactionParser : IJsonTransactionParser
                 var notes = GetOptionalString(item, "notes") ??
                             (!string.Equals(comment, description, StringComparison.Ordinal) ? comment : null);
                 var recipient = GetOptionalRecipient(item);
+                // Bank API payloads have no transaction groups.
+                var transactionGroupName = isBankItem ? null : GetOptionalString(item, "transactionGroup", "transactionGroupName");
 
                 transactions.Add(new ParsedJsonTransaction(
                     ItemIndex: index,
@@ -106,7 +108,8 @@ public sealed class JsonTransactionParser : IJsonTransactionParser
                     CategoryName: categoryName,
                     SubcategoryName: subcategoryName,
                     Notes: notes,
-                    Recipient: recipient));
+                    Recipient: recipient,
+                    TransactionGroupName: transactionGroupName));
             }
 
             return Task.FromResult(Result<JsonParseResult>.Success(new JsonParseResult(transactions, warnings)));

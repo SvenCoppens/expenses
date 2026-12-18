@@ -153,6 +153,73 @@ public sealed class CsvExportServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ExportTransactionsAsync_Refund_RoundTripsThroughCsvTransactionParser()
+    {
+        var userId = await SeedUserAsync();
+
+        await using (var ctx = await _fixture.CreateContextAsync())
+        {
+            var food = new Category { UserId = userId, Name = "Food" };
+            ctx.Categories.Add(food);
+            ctx.Transactions.Add(new Transaction
+            {
+                UserId = userId,
+                Date = new DateOnly(2026, 11, 12),
+                Amount = 700m,
+                Description = "Friends pay back dinner",
+                Type = TransactionType.Refund,
+                CategoryId = food.Id
+            });
+            await ctx.SaveChangesAsync();
+        }
+
+        var exportResult = await _sut.ExportTransactionsAsync(userId);
+        exportResult.IsSuccess.Should().BeTrue();
+        Encoding.UTF8.GetString(exportResult.Value!.Content).Should().Contain(",Food,,Refund");
+
+        await using var ms = new MemoryStream(exportResult.Value.Content);
+        var parseResult = await new CsvTransactionParser().ParseAsync(ms);
+
+        parseResult.IsSuccess.Should().BeTrue();
+        parseResult.Value!.Transactions.Should().ContainSingle(t =>
+            t.Amount == 700m &&
+            t.Type == TransactionType.Refund &&
+            t.CategoryName == "Food");
+    }
+
+    [Fact]
+    public async Task ExportTransactionsAsync_TransactionGroup_RoundTripsThroughCsvTransactionParser()
+    {
+        var userId = await SeedUserAsync();
+
+        await using (var ctx = await _fixture.CreateContextAsync())
+        {
+            var group = new TransactionGroup { UserId = userId, Name = "Barcelona, May" };
+            ctx.TransactionGroups.Add(group);
+            ctx.Transactions.AddRange(
+                new Transaction { UserId = userId, Date = new DateOnly(2026, 5, 2), Amount = 400m, Description = "Hotel", Type = TransactionType.Expense, TransactionGroup = group },
+                new Transaction { UserId = userId, Date = new DateOnly(2026, 6, 3), Amount = 60m, Description = "Payback", Type = TransactionType.Refund, TransactionGroup = group },
+                new Transaction { UserId = userId, Date = new DateOnly(2026, 6, 4), Amount = 9m, Description = "Lunch", Type = TransactionType.Expense });
+            await ctx.SaveChangesAsync();
+        }
+
+        var exportResult = await _sut.ExportTransactionsAsync(userId);
+        exportResult.IsSuccess.Should().BeTrue();
+        var csv = Encoding.UTF8.GetString(exportResult.Value!.Content);
+        csv.Should().StartWith("Date,Amount,Description,Category,Subcategory,TransactionType,TransactionGroup");
+        csv.Should().Contain("\"Barcelona, May\"");
+
+        await using var ms = new MemoryStream(exportResult.Value.Content);
+        var parseResult = await new CsvTransactionParser().ParseAsync(ms);
+
+        parseResult.IsSuccess.Should().BeTrue();
+        var parsed = parseResult.Value!.Transactions;
+        parsed.Single(t => t.Description == "Hotel").TransactionGroupName.Should().Be("Barcelona, May");
+        parsed.Single(t => t.Description == "Payback").TransactionGroupName.Should().Be("Barcelona, May");
+        parsed.Single(t => t.Description == "Lunch").TransactionGroupName.Should().BeNull();
+    }
+
+    [Fact]
     public async Task ExportTransactionsAsync_WithDateFilter_ExportsMatchingRangeOnly()
     {
         var userId = await SeedUserAsync();

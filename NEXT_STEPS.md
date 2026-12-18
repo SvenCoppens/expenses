@@ -5,8 +5,8 @@ Each spec is self-contained: background with file references, acceptance criteri
 
 | Order | Feature | Spec | Status |
 |---|---|---|---|
-| 1 | Refunds & reimbursements (refund reduces its category's spend instead of counting as income) | `agents/specs/feature-refunds.md` | In progress (phase 1 implemented, build/tests pending; phase 2 rule action not started) |
-| 1b | Transaction groups (evening out, trip: expenses + refunds as one item or separate) and "Mark as refund" rule action (refunds phase 2) | `agents/specs/feature-transaction-groups.md` | Planned (design agreed) |
+| 1 | Refunds & reimbursements (refund reduces its category's spend instead of counting as income) | `agents/specs/feature-refunds.md` | In progress (phases 1 and 2 implemented; build/tests pending) |
+| 1b | Transaction groups (evening out, trip: expenses + refunds as one item or separate) and "Mark as refund" rule action (refunds phase 2) | `agents/specs/feature-transaction-groups.md` | In progress (implemented; build/tests pending) |
 | 2 | "Paid with" filter on the Home dashboard | `agents/specs/feature-dashboard-payment-method-filter.md` | Planned |
 | 3 | Apply category rules during CSV import | `agents/specs/feature-csv-import-category-rules.md` | Idea, not yet approved |
 

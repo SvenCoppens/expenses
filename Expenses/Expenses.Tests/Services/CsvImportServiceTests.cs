@@ -155,6 +155,51 @@ public class CsvImportServiceTests : IClassFixture<SqliteTestDbFixture>
     }
 
     [Fact]
+    public async Task ConfirmImportAsync_TransactionGroupColumn_ReusesExistingGroupAndCreatesMissingOne()
+    {
+        // Arrange
+        var userId = "csv-user-groups-" + Guid.NewGuid();
+        Guid existingGroupId;
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.Users.Add(new ApplicationUser { Id = userId, UserName = userId, Email = $"{userId}@test.local" });
+            var existing = new TransactionGroup { UserId = userId, Name = "Barcelona" };
+            ctx.TransactionGroups.Add(existing);
+            await ctx.SaveChangesAsync();
+            existingGroupId = existing.Id;
+        }
+
+        var selected = new List<ParsedCsvTransaction>
+        {
+            new(2, new DateOnly(2026, 5, 2), 400m, "Hotel", TransactionType.Expense, TransactionGroupName: "barcelona"),
+            new(3, new DateOnly(2026, 6, 3), 60m, "Payback", TransactionType.Refund, TransactionGroupName: "Barcelona"),
+            new(4, new DateOnly(2026, 7, 1), 30m, "Bowling", TransactionType.Expense, TransactionGroupName: "Evening out"),
+            // Income and transfers can't be in a group: imported without one.
+            new(5, new DateOnly(2026, 7, 1), 15m, "Tikkie", TransactionType.Income, TransactionGroupName: "Evening out"),
+            new(6, new DateOnly(2026, 7, 2), 9m, "Lunch", TransactionType.Expense)
+        };
+
+        // Act
+        var result = await CreateService().ConfirmImportAsync(userId, selected, totalParsedCount: 5);
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.ImportedCount.Should().Be(5);
+
+        await using var verifyCtx = await _fixture.Factory.CreateDbContextAsync();
+        var groups = await verifyCtx.TransactionGroups.Where(g => g.UserId == userId).ToListAsync();
+        groups.Should().HaveCount(2);
+        var eveningOut = groups.Single(g => g.Name == "Evening out");
+
+        var transactions = await verifyCtx.Transactions.Where(t => t.UserId == userId).ToListAsync();
+        transactions.Single(t => t.Description == "Hotel").TransactionGroupId.Should().Be(existingGroupId);
+        transactions.Single(t => t.Description == "Payback").TransactionGroupId.Should().Be(existingGroupId);
+        transactions.Single(t => t.Description == "Bowling").TransactionGroupId.Should().Be(eveningOut.Id);
+        transactions.Single(t => t.Description == "Tikkie").TransactionGroupId.Should().BeNull();
+        transactions.Single(t => t.Description == "Lunch").TransactionGroupId.Should().BeNull();
+    }
+
+    [Fact]
     public async Task PreviewImportAsync_InvalidFileExtension_ReturnsFailure()
     {
         // Arrange

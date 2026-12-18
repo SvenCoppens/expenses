@@ -30,8 +30,25 @@ public class TransactionRowEditModel
     [StringLength(1000, ErrorMessage = "Notes cannot exceed 1000 characters.")]
     public string? Notes { get; set; }
 
+    /// <summary>The group the transaction should be in after saving (null = none).</summary>
+    public Guid? TransactionGroupId { get; set; }
+
+    /// <summary>The group it was in when editing started.</summary>
+    public Guid? OriginalTransactionGroupId { get; set; }
+
+    /// <summary>Set when "New transaction group…" is chosen: the name of the group to create.</summary>
+    [StringLength(100, ErrorMessage = "A transaction group name cannot exceed 100 characters.")]
+    public string? NewTransactionGroupName { get; set; }
+
+    public bool CreatesNewTransactionGroup { get; set; }
+
+    public bool TransactionGroupChanged =>
+        CreatesNewTransactionGroup || TransactionGroupId != OriginalTransactionGroupId;
+
     public static TransactionRowEditModel FromDto(TransactionDto dto) => new()
     {
+        TransactionGroupId = dto.TransactionGroupId,
+        OriginalTransactionGroupId = dto.TransactionGroupId,
         Id = dto.Id,
         Date = dto.Date,
         Amount = dto.Amount,

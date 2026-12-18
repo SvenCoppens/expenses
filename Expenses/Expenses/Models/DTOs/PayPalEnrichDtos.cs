@@ -34,7 +34,9 @@ public sealed record PayPalEnrichPreviewRow(
     string? MatchedRuleName,
     string MerchantName,
     string? ProposedNotes,
-    bool SelectedByDefault = true
+    bool SelectedByDefault = true,
+    // Set when the matched rule changes the type (Income -> Refund).
+    TransactionType? ProposedType = null
 );
 
 public sealed record PayPalEnrichPreviewResult(
@@ -49,7 +51,9 @@ public sealed record PayPalEnrichApplyItem(
     string NewDescription,
     string? NewNotes,
     Guid? NewCategoryId,
-    Guid? NewSubcategoryId
+    Guid? NewSubcategoryId,
+    // Only Refund is applied, and only to an Income transaction.
+    TransactionType? NewType = null
 );
 
 public sealed record PayPalEnrichApplyResult(

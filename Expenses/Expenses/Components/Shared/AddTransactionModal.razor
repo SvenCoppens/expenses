@@ -5,9 +5,11 @@
 @using Expenses.Models.DTOs
 @using Expenses.Models.Enums
 @using Expenses.Models.ViewModels
+@using Expenses.Services.TransactionGroups
 @using Expenses.Services.Transactions
 
 @inject ITransactionService TransactionService
+@inject ITransactionGroupService TransactionGroupService
 
 @if (IsOpen)
 {
@@ -55,6 +57,7 @@
                                     <option value="@TransactionType.Expense">Expense</option>
                                     <option value="@TransactionType.Income">Income</option>
                                     <option value="@TransactionType.Transfer">Transfer</option>
+                                    <option value="@TransactionType.Refund">Refund</option>
                                 </InputSelect>
                                 <ValidationMessage For="() => Model.Type" class="text-danger small" />
                             </div>
@@ -93,6 +96,24 @@
                                 <ValidationMessage For="() => Model.SubcategoryId" class="text-danger small" />
                             </div>
 
+                            @if (TransactionGroups.Count > 0 && Model.Type != TransactionType.Transfer)
+                            {
+                                <div class="col-md-4">
+                                    <label class="form-label" for="add-transaction-group">Transaction group</label>
+                                    <InputSelect id="add-transaction-group" class="form-select" @bind-Value="Model.TransactionGroupId">
+                                        <option value="">-- None --</option>
+                                        @foreach (var group in TransactionGroups)
+                                        {
+                                            <option value="@group.Id">@group.Name</option>
+                                        }
+                                    </InputSelect>
+                                    @if (Model.Type == TransactionType.Income && Model.TransactionGroupId.HasValue)
+                                    {
+                                        <div class="form-text text-warning-emphasis" data-testid="add-income-becomes-refund">Becomes a Refund in the transaction group.</div>
+                                    }
+                                </div>
+                            }
+
                             <div class="col-12">
                                 <label class="form-label" for="add-notes">Notes</label>
                                 <InputTextArea id="add-notes" class="form-control" @bind-Value="Model.Notes" placeholder="Optional notes..." rows="3" />
@@ -126,6 +147,9 @@
 
     [Parameter]
     public IReadOnlyList<CategoryDto> Categories { get; set; } = [];
+
+    [Parameter]
+    public IReadOnlyList<TransactionGroupDto> TransactionGroups { get; set; } = [];
 
     [Parameter]
     public EventCallback<TransactionDto> OnTransactionCreated { get; set; }
@@ -231,6 +255,24 @@
             if (result.IsSuccess && result.Value != null)
             {
                 var created = result.Value;
+
+                // Transfers can't be in a transaction group; Income joins it as a Refund (the form says so).
+                if (Model.TransactionGroupId is { } groupId && Model.Type != TransactionType.Transfer)
+                {
+                    var convertIncome = Model.Type == TransactionType.Income;
+                    var added = await TransactionGroupService.AddTransactionsAsync(userId, groupId, [created.Id], convertIncome);
+                    if (added.IsSuccess)
+                    {
+                        var groupName = TransactionGroups.FirstOrDefault(g => g.Id == groupId)?.Name;
+                        created = created with
+                        {
+                            Type = convertIncome ? TransactionType.Refund : created.Type,
+                            TransactionGroupId = groupId,
+                            TransactionGroupName = groupName
+                        };
+                    }
+                }
+
                 IsOpen = false;
                 StateHasChanged();
                 if (OnTransactionCreated.HasDelegate)

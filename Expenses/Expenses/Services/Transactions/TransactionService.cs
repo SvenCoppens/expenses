@@ -3,6 +3,7 @@ using Expenses.Data;
 using Expenses.Models.DTOs;
 using Expenses.Models.Entities;
 using Expenses.Models.Enums;
+using Expenses.Services.TransactionGroups;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -30,10 +31,17 @@ public class TransactionService(
                 .AsNoTracking()
                 .Include(t => t.Category)
                 .Include(t => t.Subcategory)
+                .Include(t => t.TransactionGroup)
                 .Where(t => t.UserId == userId);
 
             if (filter is not null)
             {
+                if (filter.TransactionGroupId.HasValue)
+                {
+                    var groupId = filter.TransactionGroupId.Value;
+                    query = query.Where(t => t.TransactionGroupId == groupId);
+                }
+
                 if (filter.StartDate.HasValue)
                 {
                     query = query.Where(t => t.Date >= filter.StartDate.Value);
@@ -113,6 +121,7 @@ public class TransactionService(
                 .AsNoTracking()
                 .Include(t => t.Category)
                 .Include(t => t.Subcategory)
+                .Include(t => t.TransactionGroup)
                 .FirstOrDefaultAsync(t => t.Id == id && t.UserId == userId, cancellationToken);
 
             if (transaction is null)
@@ -314,11 +323,20 @@ public class TransactionService(
             await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
 
             var transaction = await context.Transactions
+                .Include(t => t.TransactionGroup)
                 .FirstOrDefaultAsync(t => t.Id == id && t.UserId == userId, cancellationToken);
 
             if (transaction is null)
             {
                 return Result<TransactionDto>.Failure("Transaction not found.", "NOT_FOUND");
+            }
+
+            // A transaction group only holds expenses and refunds.
+            if (transaction.TransactionGroupId.HasValue && !request.Type.AffectsSpending())
+            {
+                return Result<TransactionDto>.Failure(
+                    $"This transaction belongs to transaction group '{transaction.TransactionGroup?.Name}'. Remove it from the group before changing it to {request.Type}.",
+                    "TRANSACTION_GROUP_MEMBER_TYPE");
             }
 
             Category? category = null;
@@ -380,7 +398,9 @@ public class TransactionService(
                 SubcategoryName: subcategory?.Name,
                 Notes: transaction.Notes,
                 CreatedAtUtc: transaction.CreatedAtUtc,
-                PaymentMethod: transaction.PaymentMethod
+                PaymentMethod: transaction.PaymentMethod,
+                TransactionGroupId: transaction.TransactionGroupId,
+                TransactionGroupName: transaction.TransactionGroup?.Name
             );
 
             return Result<TransactionDto>.Success(dto);
@@ -418,8 +438,15 @@ public class TransactionService(
                 return Result.Failure("Transaction not found.", "NOT_FOUND");
             }
 
+            var groupId = transaction.TransactionGroupId;
+
             context.Transactions.Remove(transaction);
             await context.SaveChangesAsync(cancellationToken);
+
+            if (groupId.HasValue)
+            {
+                await TransactionGroupCleanup.DeleteEmptyGroupsAsync(context, userId, [groupId.Value], cancellationToken);
+            }
 
             logger.LogInformation("Deleted transaction {TransactionId} for user {UserId}", id, userId);
 
@@ -460,9 +487,17 @@ public class TransactionService(
         {
             await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
 
+            var affectedGroupIds = await context.Transactions
+                .Where(t => t.UserId == userId && transactionIds.Contains(t.Id) && t.TransactionGroupId != null)
+                .Select(t => t.TransactionGroupId!.Value)
+                .Distinct()
+                .ToListAsync(cancellationToken);
+
             var affected = await context.Transactions
                 .Where(t => t.UserId == userId && transactionIds.Contains(t.Id))
                 .ExecuteDeleteAsync(cancellationToken);
+
+            await TransactionGroupCleanup.DeleteEmptyGroupsAsync(context, userId, affectedGroupIds, cancellationToken);
 
             logger.LogInformation("Bulk deleted {Count} transactions for user {UserId}", affected, userId);
 
@@ -479,7 +514,7 @@ public class TransactionService(
         }
     }
 
-    private static TransactionDto MapToDto(Transaction transaction) =>
+    internal static TransactionDto MapToDto(Transaction transaction) =>
         new(
             Id: transaction.Id,
             Date: transaction.Date,
@@ -492,6 +527,8 @@ public class TransactionService(
             SubcategoryName: transaction.Subcategory?.Name,
             Notes: transaction.Notes,
             CreatedAtUtc: transaction.CreatedAtUtc,
-            PaymentMethod: transaction.PaymentMethod
+            PaymentMethod: transaction.PaymentMethod,
+            TransactionGroupId: transaction.TransactionGroupId,
+            TransactionGroupName: transaction.TransactionGroup?.Name
         );
 }

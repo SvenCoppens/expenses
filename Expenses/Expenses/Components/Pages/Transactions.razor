@@ -14,9 +14,11 @@
 @using Expenses.Models.Enums
 @using Expenses.Models.ViewModels
 @using Expenses.Services.Categories
+@using Expenses.Services.TransactionGroups
 @using Expenses.Services.Transactions
 
 @inject ITransactionService TransactionService
+@inject ITransactionGroupService TransactionGroupService
 @inject ICategoryService CategoryService
 
 <PageTitle>Transactions - Expenses</PageTitle>
@@ -93,7 +95,17 @@
             <label class="form-label small" for="search-input">Search</label>
             <input type="text" id="search-input" name="search" class="form-control form-control-sm" placeholder="Search payee/description..." @bind="_filterVm.SearchTerm" @bind:after="LoadTransactionsAsync" />
         </div>
-        <div class="col-md-12 text-end mt-2">
+        <div class="col-md-12 d-flex justify-content-between align-items-center mt-2">
+            <div class="d-flex align-items-center gap-2">
+                <TransactionGroupViewSwitch ViewMode="_viewMode" ViewModeChanged="OnViewModeChangedAsync" />
+                @if (_filterVm.TransactionGroupId is { } filteredGroupId)
+                {
+                    <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle" data-testid="transaction-group-filter-chip">
+                        Transaction group: @(GetTransactionGroupName(filteredGroupId) ?? "selected")
+                        <button type="button" class="btn-close btn-close-sm ms-1" style="font-size: 0.6rem;" aria-label="Clear transaction group filter" @onclick="ClearTransactionGroupFilterAsync"></button>
+                    </span>
+                }
+            </div>
             <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="ResetFiltersAsync">Reset</button>
         </div>
     </div>
@@ -116,7 +128,7 @@
     <div class="col-6 col-md-3">
         <div class="card p-3 shadow-sm border-danger text-danger">
             <div class="small mb-1">Total Expenses</div>
-            <div class="h5 mb-0">-€@_totalExpenses.ToString("N2", CultureInfo.InvariantCulture)</div>
+            <div class="h5 mb-0" data-testid="summary-total-expenses">@FormatExpenseTotal(_totalExpenses)</div>
         </div>
     </div>
     <div class="col-6 col-md-3">
@@ -147,6 +159,9 @@
         </button>
         @if (_selectedIds.Count > 0)
         {
+            <button type="button" class="btn btn-outline-info" data-testid="add-to-transaction-group" @onclick="OpenTransactionGroupPanel">
+                Add to transaction group (@_selectedIds.Count)
+            </button>
             <button type="button" class="btn btn-danger" @onclick="ConfirmBulkDelete">
                 <span class="bi bi-trash"></span> Delete Selected (@_selectedIds.Count)
             </button>
@@ -156,6 +171,42 @@
         Showing @_transactions.Count transactions
     </div>
 </div>
+
+@if (_groupPanel is not null)
+{
+    <div class="card mb-3 p-3 border-info shadow-sm" data-testid="transaction-group-panel">
+        <div class="row g-2 align-items-end">
+            <div class="col-md-4">
+                <label class="form-label small" for="transaction-group-target">Transaction group</label>
+                <select id="transaction-group-target" class="form-select form-select-sm" value="@_groupPanel.TargetValue" @onchange="OnGroupPanelTargetChanged">
+                    <option value="@NewTransactionGroupValue">New transaction group…</option>
+                    @foreach (var group in _transactionGroups)
+                    {
+                        <option value="@group.Id">@group.Name (@group.ItemCount items)</option>
+                    }
+                </select>
+            </div>
+            @if (_groupPanel.TargetValue == NewTransactionGroupValue)
+            {
+                <div class="col-md-4">
+                    <label class="form-label small" for="transaction-group-new-name">Name</label>
+                    <input id="transaction-group-new-name" type="text" maxlength="100" class="form-control form-control-sm"
+                           placeholder="e.g. Barcelona trip" value="@_groupPanel.NewName" @onchange="e => _groupPanel.NewName = e.Value?.ToString()" />
+                </div>
+            }
+            <div class="col-md-4 d-flex gap-2">
+                <button type="button" class="btn btn-sm btn-primary" data-testid="transaction-group-panel-submit" @onclick="SubmitTransactionGroupPanelAsync">
+                    @(_groupPanel.NeedsConfirmation ? "Confirm" : "Add")
+                </button>
+                <button type="button" class="btn btn-sm btn-secondary" @onclick="() => _groupPanel = null">Cancel</button>
+            </div>
+        </div>
+        @if (_groupPanel.ConfirmationMessage is { } confirmation)
+        {
+            <div class="alert alert-warning small mt-2 mb-0" data-testid="transaction-group-panel-confirmation">@confirmation</div>
+        }
+    </div>
+}
 
 <!-- Transactions Table / Loading / Empty State -->
 @if (_isLoading)
@@ -192,11 +243,92 @@ else
                 </tr>
             </thead>
             <tbody>
-                @foreach (var transaction in _transactions)
+                @foreach (var item in _items)
                 {
-                    @if (_editingId == transaction.Id && _editRow != null)
+                    if (item.Group is { } group)
                     {
-                        <tr @key="transaction.Id" class="table-warning">
+                        var isExpanded = _expandedGroups.Contains(group.Id);
+                        var memberIds = group.Members.Select(m => m.Id).ToList();
+                        <tr @key="group.Id" class="table-light transaction-group-row" data-testid="transaction-group-row-@group.Name">
+                            <td>
+                                <input type="checkbox" class="form-check-input" title="Select all items of this transaction group"
+                                       checked="@(memberIds.Count > 0 && memberIds.All(_selectedIds.Contains))"
+                                       @onchange="e => ToggleGroupSelection(memberIds, e)" />
+                            </td>
+                            <td>@group.GroupDate?.ToString("yyyy-MM-dd")</td>
+                            <td>
+                                <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none text-dark fw-semibold"
+                                        aria-expanded="@isExpanded" data-testid="transaction-group-toggle-@group.Name"
+                                        @onclick="() => ToggleGroupExpanded(group.Id)">
+                                    @(isExpanded ? "▾" : "▸") @group.Name
+                                </button>
+                                <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle ms-1" data-testid="transaction-group-item-count">@group.ItemCount items</span>
+                            </td>
+                            <td>
+                                @if (!string.IsNullOrEmpty(group.EffectiveCategoryName))
+                                {
+                                    <span class="badge text-white" style="background-color: @GetCategoryColor(group.EffectiveCategoryId);">@group.EffectiveCategoryName</span>
+                                }
+                            </td>
+                            <td>
+                                @if (!string.IsNullOrEmpty(group.EffectiveSubcategoryName))
+                                {
+                                    <span class="badge bg-light text-dark border">@group.EffectiveSubcategoryName</span>
+                                }
+                            </td>
+                            <td><span class="badge bg-info-subtle text-info-emphasis border border-info-subtle">Transaction group</span></td>
+                            <td class="@(group.NetAmount >= 0 ? "text-danger" : "text-warning-emphasis") text-end font-monospace fw-semibold" data-testid="transaction-group-net">
+                                @FormatGroupNet(group.NetAmount)
+                            </td>
+                            <td>@group.Notes</td>
+                            <td>
+                                <a class="btn btn-sm btn-outline-secondary" href="transaction-groups" title="Manage transaction groups">Manage</a>
+                            </td>
+                        </tr>
+
+                        if (isExpanded)
+                        {
+                            var matchingIds = item.MatchingMembers.Select(m => m.Id).ToHashSet();
+                            foreach (var member in group.Members)
+                            {
+                                @RenderTransactionRow(member, matchingIds.Contains(member.Id) ? "transaction-group-member" : "transaction-group-member opacity-50 transaction-group-member-dimmed")
+                            }
+                        }
+                        else if (!item.AllMembersMatch)
+                        {
+                            // Filtered: list the members that match, each with its own amount, without expanding.
+                            foreach (var member in item.MatchingMembers)
+                            {
+                                @RenderTransactionRow(member, "transaction-group-member")
+                            }
+                            <tr class="transaction-group-member">
+                                <td></td>
+                                <td colspan="8" class="ps-4">
+                                    <button type="button" class="btn btn-link btn-sm p-0" data-testid="transaction-group-show-all-@group.Name"
+                                            @onclick="() => ToggleGroupExpanded(group.Id)">
+                                        Show all @group.ItemCount items
+                                    </button>
+                                </td>
+                            </tr>
+                        }
+                    }
+                    else if (item.Transaction is { } single)
+                    {
+                        @RenderTransactionRow(single, null)
+                    }
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    // One transaction row: the inline editor when it is being edited, the display row otherwise.
+    private RenderFragment RenderTransactionRow(TransactionDto transaction, string? rowClass) => __builder =>
+    {
+                    if (_editingId == transaction.Id && _editRow != null)
+                    {
+                        <tr @key="transaction.Id" class="table-warning @rowClass">
                             <td></td>
                             <td>
                                 <input type="date" class="form-control form-control-sm" value="@_editRow.Date.ToString("yyyy-MM-dd")" @onchange="OnEditDateChanged" />
@@ -227,6 +359,7 @@ else
                                     <option value="@TransactionType.Expense">Expense</option>
                                     <option value="@TransactionType.Income">Income</option>
                                     <option value="@TransactionType.Transfer">Transfer</option>
+                                    <option value="@TransactionType.Refund">Refund</option>
                                 </select>
                                 <select class="form-select form-select-sm mt-1" title="Paid with" data-testid="edit-payment-method" value="@_editRow.PaymentMethod" @onchange="OnEditPaymentMethodChanged">
                                     @foreach (var method in Enum.GetValues<PaymentMethod>())
@@ -240,6 +373,29 @@ else
                             </td>
                             <td>
                                 <input type="text" class="form-control form-control-sm" placeholder="Notes" value="@_editRow.Notes" @onchange="OnEditNotesChanged" />
+                                @if (_editRow.Type != TransactionType.Transfer || _editRow.TransactionGroupId.HasValue)
+                                {
+                                    <select class="form-select form-select-sm mt-1" title="Transaction group" data-testid="edit-transaction-group"
+                                            value="@GetEditGroupValue()" @onchange="OnEditTransactionGroupChanged">
+                                        <option value="">No transaction group</option>
+                                        @foreach (var group in _transactionGroups)
+                                        {
+                                            <option value="@group.Id">@group.Name</option>
+                                        }
+                                        <option value="@NewTransactionGroupValue">New transaction group…</option>
+                                    </select>
+                                    @if (_editRow.CreatesNewTransactionGroup)
+                                    {
+                                        <input type="text" maxlength="100" class="form-control form-control-sm mt-1" placeholder="New transaction group name"
+                                               data-testid="edit-new-transaction-group-name"
+                                               value="@_editRow.NewTransactionGroupName" @onchange="e => _editRow.NewTransactionGroupName = e.Value?.ToString()" />
+                                    }
+                                    @if (_editRow.Type == TransactionType.Income && _editRow.TransactionGroupChanged &&
+                                         (_editRow.TransactionGroupId.HasValue || _editRow.CreatesNewTransactionGroup))
+                                    {
+                                        <div class="form-text text-warning-emphasis" data-testid="edit-income-becomes-refund">Becomes a Refund in the transaction group.</div>
+                                    }
+                                }
                             </td>
                             <td>
                                 <div class="d-flex gap-1">
@@ -251,12 +407,20 @@ else
                     }
                     else
                     {
-                        <tr @key="transaction.Id">
+                        <tr @key="transaction.Id" class="@rowClass">
                             <td>
                                 <input type="checkbox" class="form-check-input" checked="@_selectedIds.Contains(transaction.Id)" @onchange="e => ToggleSelection(transaction.Id, e)" />
                             </td>
-                            <td>@transaction.Date.ToString("yyyy-MM-dd")</td>
-                            <td>@transaction.Description</td>
+                            <td class="@(rowClass is null ? "" : "ps-4")">@transaction.Date.ToString("yyyy-MM-dd")</td>
+                            <td>
+                                @transaction.Description
+                                @if (rowClass is null && transaction.TransactionGroupId is { } memberGroupId)
+                                {
+                                    <button type="button" class="badge bg-info-subtle text-info-emphasis border border-info-subtle ms-1"
+                                            title="Show this transaction group" data-testid="transaction-group-badge"
+                                            @onclick="() => FilterToTransactionGroupAsync(memberGroupId)">@transaction.TransactionGroupName</button>
+                                }
+                            </td>
                             <td>
                                 @if (!string.IsNullOrEmpty(transaction.CategoryName))
                                 {
@@ -290,13 +454,10 @@ else
                             </td>
                         </tr>
                     }
-                }
-            </tbody>
-        </table>
-    </div>
+    };
 }
 
-<AddTransactionModal @ref="_addModal" Categories="_categories" OnTransactionCreated="HandleTransactionCreatedAsync" />
+<AddTransactionModal @ref="_addModal" Categories="_categories" TransactionGroups="_transactionGroups" OnTransactionCreated="HandleTransactionCreatedAsync" />
 <CsvImportModal @ref="_csvImportModal" UserId="@_userId" OnImportCompleted="HandleCsvImportCompletedAsync" />
 <JsonImportModal @ref="_jsonImportModal" UserId="@_userId" OnImportCompleted="HandleJsonImportCompletedAsync" />
 <PayPalEnrichModal @ref="_payPalEnrichModal" UserId="@_userId" OnEnrichmentCompleted="HandlePayPalEnrichmentCompletedAsync" />
@@ -320,12 +481,36 @@ else
     [SupplyParameterFromQuery(Name = "uncategorized")]
     public bool? QueryUncategorized { get; set; }
 
+    // Repeatable: ?type=Expense&type=Refund selects both.
     [SupplyParameterFromQuery(Name = "type")]
-    public string? QueryType { get; set; }
+    public string[]? QueryTypes { get; set; }
+
+    [SupplyParameterFromQuery(Name = "transactionGroupId")]
+    public Guid? QueryTransactionGroupId { get; set; }
+
+    private const string NewTransactionGroupValue = "__new__";
 
     private string? _userId;
     private List<CategoryDto> _categories = [];
+    // The transactions matching the filters (one row each in the Items view).
     private List<TransactionDto> _transactions = [];
+    // The rows shown: transactions, and in the Transaction groups view one row per group.
+    private IReadOnlyList<TransactionListItem> _items = [];
+    // All of the user's groups (for the selects) and the ones behind the current rows.
+    private List<TransactionGroupDto> _transactionGroups = [];
+    private IReadOnlyList<TransactionGroupDto> _loadedGroups = [];
+    private readonly HashSet<Guid> _expandedGroups = [];
+    // Not remembered: every visit starts in the Transaction groups view.
+    private DashboardViewMode _viewMode = DashboardViewMode.TransactionGroups;
+    private TransactionGroupPanelState? _groupPanel;
+
+    private sealed class TransactionGroupPanelState
+    {
+        public string TargetValue { get; set; } = NewTransactionGroupValue;
+        public string? NewName { get; set; }
+        public bool NeedsConfirmation { get; set; }
+        public string? ConfirmationMessage { get; set; }
+    }
     private HashSet<Guid> _selectedIds = [];
     private TransactionFilterViewModel _filterVm = new();
     private bool _isLoading;
@@ -353,7 +538,8 @@ else
     [
         new(TransactionType.Expense, "Expense", nameof(TransactionType.Expense)),
         new(TransactionType.Income, "Income", nameof(TransactionType.Income)),
-        new(TransactionType.Transfer, "Transfer", nameof(TransactionType.Transfer))
+        new(TransactionType.Transfer, "Transfer", nameof(TransactionType.Transfer)),
+        new(TransactionType.Refund, "Refund", nameof(TransactionType.Refund))
     ];
 
     private IReadOnlyList<MultiSelectDropdown<Guid>.MultiSelectOption<Guid>> GetCategoryFilterOptions()
@@ -420,6 +606,7 @@ else
                 {
                     ApplyQueryParameters();
                     await LoadCategoriesAsync();
+                    await LoadTransactionGroupsAsync();
                     await LoadTransactionsAsync();
                 }
             }
@@ -467,12 +654,274 @@ else
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(QueryType) &&
-            Enum.TryParse<TransactionType>(QueryType, ignoreCase: true, out var parsedType))
+        if (QueryTypes is { Length: > 0 })
         {
-            _filterVm.SelectedTypes = [parsedType];
+            var parsedTypes = new HashSet<TransactionType>();
+            foreach (var rawType in QueryTypes)
+            {
+                if (!string.IsNullOrWhiteSpace(rawType) &&
+                    Enum.TryParse<TransactionType>(rawType, ignoreCase: true, out var parsedType) &&
+                    Enum.IsDefined(parsedType))
+                {
+                    parsedTypes.Add(parsedType);
+                }
+            }
+
+            if (parsedTypes.Count > 0)
+            {
+                _filterVm.SelectedTypes = parsedTypes;
+            }
+        }
+
+        if (QueryTransactionGroupId.HasValue)
+        {
+            _filterVm.TransactionGroupId = QueryTransactionGroupId.Value;
+            // A group link shows the whole group unless the link also gives dates.
+            if (!hasCustomDates && string.IsNullOrWhiteSpace(QueryStartDate))
+            {
+                _filterVm.ApplyPreset(TransactionFilterViewModel.PresetAllTime);
+            }
         }
     }
+
+    private async Task LoadTransactionGroupsAsync()
+    {
+        if (string.IsNullOrEmpty(_userId))
+        {
+            return;
+        }
+
+        var result = await TransactionGroupService.GetTransactionGroupsAsync(_userId);
+        if (result is { IsSuccess: true, Value: not null })
+        {
+            _transactionGroups = result.Value.OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+    }
+
+    private string? GetTransactionGroupName(Guid groupId) =>
+        _transactionGroups.FirstOrDefault(g => g.Id == groupId)?.Name
+        ?? _loadedGroups.FirstOrDefault(g => g.Id == groupId)?.Name;
+
+    // Builds the rows from _transactions; in the Transaction groups view this loads the groups behind them.
+    private async Task BuildItemsAsync(CancellationToken cancellationToken)
+    {
+        if (_viewMode == DashboardViewMode.TransactionGroups && !string.IsNullOrEmpty(_userId))
+        {
+            var groupIds = _transactions
+                .Where(t => t.TransactionGroupId.HasValue)
+                .Select(t => t.TransactionGroupId!.Value)
+                .Distinct()
+                .ToList();
+
+            if (groupIds.Count > 0)
+            {
+                var result = await TransactionGroupService.GetTransactionGroupsByIdsAsync(_userId, groupIds, cancellationToken);
+                _loadedGroups = result is { IsSuccess: true, Value: not null } ? result.Value : [];
+            }
+            else
+            {
+                _loadedGroups = [];
+            }
+        }
+
+        RebuildItems();
+    }
+
+    private void RebuildItems()
+    {
+        _items = _viewMode == DashboardViewMode.TransactionGroups
+            ? TransactionListBuilder.Build(_transactions, _loadedGroups)
+            : TransactionListBuilder.BuildItems(_transactions);
+        CalculateMetrics();
+    }
+
+    private async Task OnViewModeChangedAsync(DashboardViewMode viewMode)
+    {
+        _viewMode = viewMode;
+        await BuildItemsAsync(CancellationToken.None);
+    }
+
+    private void ToggleGroupExpanded(Guid groupId)
+    {
+        if (!_expandedGroups.Add(groupId))
+        {
+            _expandedGroups.Remove(groupId);
+        }
+    }
+
+    private void ToggleGroupSelection(IReadOnlyList<Guid> memberIds, ChangeEventArgs e)
+    {
+        if (e.Value is bool isChecked && isChecked)
+        {
+            _selectedIds.UnionWith(memberIds);
+        }
+        else
+        {
+            _selectedIds.ExceptWith(memberIds);
+        }
+    }
+
+    private async Task FilterToTransactionGroupAsync(Guid groupId)
+    {
+        _filterVm.TransactionGroupId = groupId;
+        _filterVm.ApplyPreset(TransactionFilterViewModel.PresetAllTime);
+        await LoadTransactionsAsync();
+    }
+
+    private async Task ClearTransactionGroupFilterAsync()
+    {
+        _filterVm.TransactionGroupId = null;
+        await LoadTransactionsAsync();
+    }
+
+    private async Task ReloadAfterGroupChangeAsync()
+    {
+        await LoadTransactionGroupsAsync();
+        await LoadTransactionsAsync();
+    }
+
+    // "Add to transaction group" for the selected rows.
+    private void OpenTransactionGroupPanel()
+    {
+        _successMessage = null;
+        _groupPanel = new TransactionGroupPanelState();
+    }
+
+    private void OnGroupPanelTargetChanged(ChangeEventArgs e)
+    {
+        if (_groupPanel is null)
+        {
+            return;
+        }
+
+        _groupPanel.TargetValue = e.Value?.ToString() ?? NewTransactionGroupValue;
+        _groupPanel.NeedsConfirmation = false;
+        _groupPanel.ConfirmationMessage = null;
+    }
+
+    private async Task SubmitTransactionGroupPanelAsync()
+    {
+        if (_groupPanel is null || string.IsNullOrEmpty(_userId) || _selectedIds.Count == 0)
+        {
+            return;
+        }
+
+        var isNew = _groupPanel.TargetValue == NewTransactionGroupValue;
+        Guid? targetId = !isNew && Guid.TryParse(_groupPanel.TargetValue, out var parsedId) ? parsedId : null;
+        if (isNew && string.IsNullOrWhiteSpace(_groupPanel.NewName))
+        {
+            _errorMessage = "Enter a name for the new transaction group.";
+            return;
+        }
+
+        var selected = _transactions.Where(t => _selectedIds.Contains(t.Id)).ToList();
+        if (selected.Any(t => t.Type == TransactionType.Transfer))
+        {
+            _errorMessage = "Transfers can't be added to a transaction group. Deselect them first.";
+            return;
+        }
+
+        var incomeCount = selected.Count(t => t.Type == TransactionType.Income);
+        var movedCount = selected.Count(t => t.TransactionGroupId.HasValue && t.TransactionGroupId != targetId);
+
+        if ((incomeCount > 0 || movedCount > 0) && !_groupPanel.NeedsConfirmation)
+        {
+            var parts = new List<string>();
+            if (incomeCount > 0)
+            {
+                parts.Add($"{incomeCount} Income transaction(s) will become Refund");
+            }
+            if (movedCount > 0)
+            {
+                parts.Add($"{movedCount} transaction(s) will move out of their current transaction group");
+            }
+            _groupPanel.NeedsConfirmation = true;
+            _groupPanel.ConfirmationMessage = string.Join("; ", parts) + ". Click Confirm to continue.";
+            return;
+        }
+
+        var ids = _selectedIds.ToList();
+        var result = isNew
+            ? await TransactionGroupService.CreateTransactionGroupAsync(
+                _userId,
+                new CreateTransactionGroupRequest(_groupPanel.NewName!.Trim(), ids, ConvertIncomeToRefund: incomeCount > 0))
+            : await TransactionGroupService.AddTransactionsAsync(_userId, targetId!.Value, ids, convertIncomeToRefund: incomeCount > 0);
+
+        if (result is { IsSuccess: true, Value: not null })
+        {
+            var groupName = isNew ? _groupPanel.NewName!.Trim() : GetTransactionGroupName(targetId!.Value);
+            _successMessage = $"Added {result.Value.AddedCount} transaction(s) to transaction group '{groupName}'.";
+            _errorMessage = null;
+            _groupPanel = null;
+            _selectedIds.Clear();
+            await ReloadAfterGroupChangeAsync();
+        }
+        else
+        {
+            _errorMessage = result?.ErrorMessage ?? "Failed to update the transaction group.";
+        }
+    }
+
+    private string GetEditGroupValue() =>
+        _editRow is null
+            ? string.Empty
+            : _editRow.CreatesNewTransactionGroup
+                ? NewTransactionGroupValue
+                : _editRow.TransactionGroupId?.ToString() ?? string.Empty;
+
+    private void OnEditTransactionGroupChanged(ChangeEventArgs e)
+    {
+        if (_editRow is null)
+        {
+            return;
+        }
+
+        var value = e.Value?.ToString();
+        _editRow.CreatesNewTransactionGroup = value == NewTransactionGroupValue;
+        _editRow.TransactionGroupId = Guid.TryParse(value, out var groupId) ? groupId : null;
+    }
+
+    // Applies a changed group selection from the inline editor after the transaction itself was saved.
+    private async Task<bool> ApplyEditedTransactionGroupAsync(TransactionRowEditModel edit)
+    {
+        if (string.IsNullOrEmpty(_userId))
+        {
+            return false;
+        }
+
+        // Income joins a transaction group as a Refund (the row's note says so).
+        var convertIncome = edit.Type == TransactionType.Income;
+
+        if (edit.CreatesNewTransactionGroup)
+        {
+            if (string.IsNullOrWhiteSpace(edit.NewTransactionGroupName))
+            {
+                _errorMessage = "Enter a name for the new transaction group.";
+                return false;
+            }
+
+            var created = await TransactionGroupService.CreateTransactionGroupAsync(
+                _userId, new CreateTransactionGroupRequest(edit.NewTransactionGroupName.Trim(), [edit.Id], ConvertIncomeToRefund: convertIncome));
+            _errorMessage = created.IsSuccess ? null : created.ErrorMessage;
+            return created.IsSuccess;
+        }
+
+        if (edit.TransactionGroupId is { } targetId)
+        {
+            var added = await TransactionGroupService.AddTransactionsAsync(_userId, targetId, [edit.Id], convertIncome);
+            _errorMessage = added.IsSuccess ? null : added.ErrorMessage;
+            return added.IsSuccess;
+        }
+
+        var removed = await TransactionGroupService.RemoveTransactionsAsync(_userId, [edit.Id]);
+        _errorMessage = removed.IsSuccess ? null : removed.ErrorMessage;
+        return removed.IsSuccess;
+    }
+
+    private static string FormatGroupNet(decimal net) =>
+        net >= 0m
+            ? $"-€{net.ToString("N2", CultureInfo.InvariantCulture)}"
+            : $"+€{Math.Abs(net).ToString("N2", CultureInfo.InvariantCulture)}";
 
     private async Task LoadCategoriesAsync()
     {
@@ -523,15 +972,16 @@ else
                     _editingId = null;
                     _editRow = null;
                 }
-                CalculateMetrics();
+                await BuildItemsAsync(cts.Token);
             }
             else
             {
                 _transactions = [];
+                _loadedGroups = [];
                 _selectedIds.Clear();
                 _editingId = null;
                 _editRow = null;
-                CalculateMetrics();
+                RebuildItems();
                 if (!result.IsSuccess)
                 {
                     _errorMessage = result.ErrorMessage;
@@ -575,18 +1025,20 @@ else
         await LoadTransactionsAsync();
     }
 
+    // Refunds reduce expenses (they are not income); a shown transaction group counts with its full net.
     private void CalculateMetrics()
     {
-        _totalIncome = _transactions
-            .Where(t => t.Type == TransactionType.Income)
-            .Sum(t => t.Amount);
-
-        _totalExpenses = _transactions
-            .Where(t => t.Type == TransactionType.Expense)
-            .Sum(t => t.Amount);
-
-        _netBalance = _totalIncome - _totalExpenses;
+        var summary = TransactionListBuilder.Summarize(_items);
+        _totalIncome = summary.TotalIncome;
+        _totalExpenses = summary.NetExpenses;
+        _netBalance = summary.NetBalance;
     }
+
+    // Net expenses are normally positive (shown as an outflow); refunds can push them below zero.
+    private static string FormatExpenseTotal(decimal netExpenses) =>
+        netExpenses < 0
+            ? $"+€{Math.Abs(netExpenses).ToString("N2", CultureInfo.InvariantCulture)}"
+            : $"-€{netExpenses.ToString("N2", CultureInfo.InvariantCulture)}";
 
     private static string FormatNetBalance(decimal netBalance)
     {
@@ -627,19 +1079,37 @@ else
         }
 
         var request = _editRow.ToRequest();
+        var edit = _editRow;
         var result = await TransactionService.UpdateTransactionAsync(_userId, _editingId.Value, request);
         if (result.IsSuccess && result.Value != null)
         {
             var updated = result.Value;
-            var index = _transactions.FindIndex(t => t.Id == _editingId.Value);
+            _editingId = null;
+            _editRow = null;
+            _errorMessage = null;
+
+            if (edit.TransactionGroupChanged)
+            {
+                await ApplyEditedTransactionGroupAsync(edit);
+                await ReloadAfterGroupChangeAsync();
+                return;
+            }
+
+            var index = _transactions.FindIndex(t => t.Id == updated.Id);
             if (index >= 0)
             {
                 _transactions[index] = updated;
             }
-            _editingId = null;
-            _editRow = null;
-            _errorMessage = null;
-            CalculateMetrics();
+
+            if (updated.TransactionGroupId.HasValue)
+            {
+                // The group's net, date or category may have changed with it.
+                await BuildItemsAsync(CancellationToken.None);
+            }
+            else
+            {
+                RebuildItems();
+            }
         }
         else
         {
@@ -681,6 +1151,7 @@ else
             return;
         }
 
+        var wasGroupMember = _transactions.Any(t => t.Id == id && t.TransactionGroupId.HasValue);
         var result = await TransactionService.DeleteTransactionAsync(_userId, id);
         if (result.IsSuccess)
         {
@@ -692,7 +1163,16 @@ else
                 _editRow = null;
             }
             _errorMessage = null;
-            CalculateMetrics();
+
+            if (wasGroupMember)
+            {
+                // The group's net changed, or the group was deleted with its last member.
+                await ReloadAfterGroupChangeAsync();
+            }
+            else
+            {
+                RebuildItems();
+            }
         }
         else
         {
@@ -707,7 +1187,7 @@ else
 
     private async Task HandleTransactionCreatedAsync(TransactionDto created)
     {
-        await LoadTransactionsAsync();
+        await ReloadAfterGroupChangeAsync();
     }
 
     private void ConfirmBulkDelete()
@@ -732,6 +1212,7 @@ else
         }
 
         var idsToDelete = _selectedIds.ToList();
+        var anyGroupMember = _transactions.Any(t => _selectedIds.Contains(t.Id) && t.TransactionGroupId.HasValue);
         var result = await TransactionService.DeleteTransactionsBulkAsync(_userId, idsToDelete);
         if (result.IsSuccess)
         {
@@ -743,7 +1224,15 @@ else
                 _editRow = null;
             }
             _errorMessage = null;
-            CalculateMetrics();
+
+            if (anyGroupMember)
+            {
+                await ReloadAfterGroupChangeAsync();
+            }
+            else
+            {
+                RebuildItems();
+            }
         }
         else
         {
@@ -784,6 +1273,7 @@ else
     private async Task HandleCsvImportCompletedAsync(CsvImportResult result)
     {
         await LoadCategoriesAsync();
+        await LoadTransactionGroupsAsync();
         await LoadTransactionsAsync();
         _successMessage = $"Imported {result.ImportedCount} transaction(s)" +
                           (result.CreatedCategoriesCount > 0
@@ -838,6 +1328,7 @@ else
     private async Task HandleJsonImportCompletedAsync(JsonImportResult result)
     {
         await LoadCategoriesAsync();
+        await LoadTransactionGroupsAsync();
         await LoadTransactionsAsync();
         _successMessage = $"Imported {result.ImportedCount} transaction(s)" +
                           (result.CreatedCategoriesCount > 0
@@ -966,6 +1457,7 @@ else
         TransactionType.Expense => "bg-danger-subtle text-danger border border-danger-subtle",
         TransactionType.Income => "bg-success-subtle text-success border border-success-subtle",
         TransactionType.Transfer => "bg-info-subtle text-info border border-info-subtle",
+        TransactionType.Refund => "bg-warning-subtle text-warning-emphasis border border-warning-subtle",
         _ => "bg-secondary text-white"
     };
 
@@ -973,13 +1465,14 @@ else
     {
         TransactionType.Expense => "text-danger",
         TransactionType.Income => "text-success",
+        TransactionType.Refund => "text-warning-emphasis",
         _ => ""
     };
 
     private static string FormatCurrency(decimal amount, TransactionType type) => type switch
     {
         TransactionType.Expense => $"-€{amount.ToString("N2", CultureInfo.InvariantCulture)}",
-        TransactionType.Income => $"+€{amount.ToString("N2", CultureInfo.InvariantCulture)}",
+        TransactionType.Income or TransactionType.Refund => $"+€{amount.ToString("N2", CultureInfo.InvariantCulture)}",
         _ => $"€{amount.ToString("N2", CultureInfo.InvariantCulture)}"
     };
 }

@@ -129,7 +129,7 @@ public sealed class DashboardTests : BunitTestContext
     {
         var comparison = new PeriodComparisonDto(2400m, 1250m, 1150m, 25.0m, -20.0m, 73.9m);
         MockDashboardService
-            .GetDashboardSummaryAsync(DefaultUserId, Arg.Any<DateOnly?>(), Arg.Any<DateOnly?>(), Arg.Any<CancellationToken>())
+            .GetDashboardSummaryAsync(DefaultUserId, Arg.Any<DateOnly?>(), Arg.Any<DateOnly?>(), Arg.Any<DashboardViewMode>(), Arg.Any<CancellationToken>())
             .Returns(Result<DashboardSummaryDto>.Success(CreateSampleSummary(totalTransfers: 350m, comparison: comparison)));
 
         var cut = RenderComponent<Home>();
@@ -160,7 +160,7 @@ public sealed class DashboardTests : BunitTestContext
     public void Dashboard_WhenUncategorizedExpensesExist_DisplaysReviewAlert()
     {
         MockDashboardService
-            .GetDashboardSummaryAsync(DefaultUserId, Arg.Any<DateOnly?>(), Arg.Any<DateOnly?>(), Arg.Any<CancellationToken>())
+            .GetDashboardSummaryAsync(DefaultUserId, Arg.Any<DateOnly?>(), Arg.Any<DateOnly?>(), Arg.Any<DashboardViewMode>(), Arg.Any<CancellationToken>())
             .Returns(Result<DashboardSummaryDto>.Success(CreateSampleSummary(uncategorizedCount: 3)));
 
         var cut = RenderComponent<Home>();
@@ -174,7 +174,7 @@ public sealed class DashboardTests : BunitTestContext
     public void Dashboard_WhenMultiMonth_DisplaysMonthlyAveragesAndMonthBadge()
     {
         MockDashboardService
-            .GetDashboardSummaryAsync(DefaultUserId, Arg.Any<DateOnly?>(), Arg.Any<DateOnly?>(), Arg.Any<CancellationToken>())
+            .GetDashboardSummaryAsync(DefaultUserId, Arg.Any<DateOnly?>(), Arg.Any<DateOnly?>(), Arg.Any<DashboardViewMode>(), Arg.Any<CancellationToken>())
             .Returns(Result<DashboardSummaryDto>.Success(CreateSampleSummary(monthCount: 3)));
 
         var cut = RenderComponent<Home>();
@@ -189,7 +189,7 @@ public sealed class DashboardTests : BunitTestContext
     public void Dashboard_ClickingCategory_TogglesSubcategoryDrillDown()
     {
         MockDashboardService
-            .GetDashboardSummaryAsync(DefaultUserId, Arg.Any<DateOnly?>(), Arg.Any<DateOnly?>(), Arg.Any<CancellationToken>())
+            .GetDashboardSummaryAsync(DefaultUserId, Arg.Any<DateOnly?>(), Arg.Any<DateOnly?>(), Arg.Any<DashboardViewMode>(), Arg.Any<CancellationToken>())
             .Returns(Result<DashboardSummaryDto>.Success(CreateSampleSummary()));
 
         var cut = RenderComponent<Home>();
@@ -218,7 +218,7 @@ public sealed class DashboardTests : BunitTestContext
         var food = summary.CategoryBreakdown[0];
         var groceries = food.Subcategories[0];
         MockDashboardService
-            .GetDashboardSummaryAsync(DefaultUserId, Arg.Any<DateOnly?>(), Arg.Any<DateOnly?>(), Arg.Any<CancellationToken>())
+            .GetDashboardSummaryAsync(DefaultUserId, Arg.Any<DateOnly?>(), Arg.Any<DateOnly?>(), Arg.Any<DashboardViewMode>(), Arg.Any<CancellationToken>())
             .Returns(Result<DashboardSummaryDto>.Success(summary));
 
         var cut = RenderComponent<Home>();
@@ -229,10 +229,10 @@ public sealed class DashboardTests : BunitTestContext
 
         // Assert
         var categoryHref = cut.Find("[data-testid='category-transactions-link-Food']").GetAttribute("href");
-        categoryHref.Should().Contain($"categoryId={food.CategoryId:D}").And.Contain("type=Expense");
+        categoryHref.Should().Contain($"categoryId={food.CategoryId:D}").And.Contain("type=Expense&type=Refund");
 
         var subcategoryHref = cut.Find("[data-testid='subcategory-link-Groceries']").GetAttribute("href");
-        subcategoryHref.Should().Contain($"categoryId={groceries.SubcategoryId:D}").And.Contain("type=Expense");
+        subcategoryHref.Should().Contain($"categoryId={groceries.SubcategoryId:D}").And.Contain("type=Expense&type=Refund");
 
         // "General" groups transactions without a subcategory; it has no id of its own to link to
         cut.FindAll("[data-testid='subcategory-link-General']").Should().BeEmpty();
@@ -259,7 +259,7 @@ public sealed class DashboardTests : BunitTestContext
             ]
         };
         MockDashboardService
-            .GetDashboardSummaryAsync(DefaultUserId, Arg.Any<DateOnly?>(), Arg.Any<DateOnly?>(), Arg.Any<CancellationToken>())
+            .GetDashboardSummaryAsync(DefaultUserId, Arg.Any<DateOnly?>(), Arg.Any<DateOnly?>(), Arg.Any<DashboardViewMode>(), Arg.Any<CancellationToken>())
             .Returns(Result<DashboardSummaryDto>.Success(summary));
 
         var cut = RenderComponent<Home>();
@@ -269,17 +269,57 @@ public sealed class DashboardTests : BunitTestContext
 
         // Assert
         var href = cut.Find("[data-testid='category-transactions-link-Uncategorized']").GetAttribute("href");
-        href.Should().Contain("uncategorized=true").And.Contain("type=Expense").And.NotContain("categoryId=");
+        href.Should().Contain("uncategorized=true").And.Contain("type=Expense&type=Refund").And.NotContain("categoryId=");
 
         var alertHref = cut.Find("[data-testid='uncategorized-review-link']").GetAttribute("href");
-        alertHref.Should().Contain("uncategorized=true").And.Contain("type=Expense");
+        alertHref.Should().Contain("uncategorized=true").And.Contain("type=Expense&type=Refund");
+    }
+
+    [Fact]
+    public void Dashboard_WithRefunds_ShowsRefundTotalSurplusNoteAndPositiveRecentRefund()
+    {
+        // Arrange: only a refund in this period, so net expenses are negative and Food shows a surplus.
+        var foodId = Guid.NewGuid();
+        var refund = new TransactionDto(
+            Guid.NewGuid(), new DateOnly(2026, 11, 12), 300m, "Dinner payback", TransactionType.Refund,
+            foodId, "Food", null, null, null, DateTime.UtcNow);
+
+        var summary = CreateSampleSummary() with
+        {
+            TotalExpenses = -300m,
+            TotalRefunds = 300m,
+            RefundCount = 1,
+            CategoryBreakdown =
+            [
+                new CategorySpendingDto(
+                    CategoryId: foodId, CategoryName: "Food", ColorCode: "#198754",
+                    TotalAmount: 0m, Percentage: 0m, MonthlyAverage: 0m, TransactionCount: 1,
+                    Subcategories: [new SubcategorySpendingDto(null, "General", "#198754", 0m, 0m, 0m, 1, RefundSurplus: 300m)],
+                    RefundSurplus: 300m)
+            ],
+            MonthlyTrends = [new MonthlyTrendDto(2026, 11, "Nov 2026", 0m, -300m, 300m)],
+            RecentTransactions = [refund]
+        };
+        MockDashboardService
+            .GetDashboardSummaryAsync(DefaultUserId, Arg.Any<DateOnly?>(), Arg.Any<DateOnly?>(), Arg.Any<DashboardViewMode>(), Arg.Any<CancellationToken>())
+            .Returns(Result<DashboardSummaryDto>.Success(summary));
+
+        // Act
+        var cut = RenderComponent<Home>();
+
+        // Assert
+        cut.Find("[data-testid='kpi-total-expenses']").TextContent.Should().Contain("+€300.00");
+        cut.Find("[data-testid='kpi-refunds']").TextContent.Should().Contain("€300.00").And.Contain("(1)");
+        cut.Find("[data-testid='refund-surplus-Food']").TextContent.Should().Contain("Refunds exceeded spending by €300.00");
+        cut.Find("[data-testid='recent-transactions-list']").TextContent.Should().Contain("+€300.00");
+        cut.Find("[data-testid='monthly-trends-list']").TextContent.Should().Contain("+€300.00");
     }
 
     [Fact]
     public void Dashboard_ChangingPresetToAllTime_ReloadsWithNullDateBounds()
     {
         MockDashboardService
-            .GetDashboardSummaryAsync(DefaultUserId, Arg.Any<DateOnly?>(), Arg.Any<DateOnly?>(), Arg.Any<CancellationToken>())
+            .GetDashboardSummaryAsync(DefaultUserId, Arg.Any<DateOnly?>(), Arg.Any<DateOnly?>(), Arg.Any<DashboardViewMode>(), Arg.Any<CancellationToken>())
             .Returns(Result<DashboardSummaryDto>.Success(CreateSampleSummary()));
 
         var cut = RenderComponent<Home>();
@@ -287,14 +327,14 @@ public sealed class DashboardTests : BunitTestContext
         cut.Find("#dashboard-preset-select").Change(DashboardFilterViewModel.PresetAllTime);
 
         MockDashboardService.Received(1)
-            .GetDashboardSummaryAsync(DefaultUserId, null, null, Arg.Any<CancellationToken>());
+            .GetDashboardSummaryAsync(DefaultUserId, null, null, DashboardViewMode.TransactionGroups, Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public void Dashboard_WhenServiceFails_DisplaysErrorAlert()
     {
         MockDashboardService
-            .GetDashboardSummaryAsync(DefaultUserId, Arg.Any<DateOnly?>(), Arg.Any<DateOnly?>(), Arg.Any<CancellationToken>())
+            .GetDashboardSummaryAsync(DefaultUserId, Arg.Any<DateOnly?>(), Arg.Any<DateOnly?>(), Arg.Any<DashboardViewMode>(), Arg.Any<CancellationToken>())
             .Returns(Result<DashboardSummaryDto>.Failure("Database unavailable", "DATABASE_ERROR"));
 
         var cut = RenderComponent<Home>();

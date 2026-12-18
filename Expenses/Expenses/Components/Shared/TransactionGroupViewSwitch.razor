@@ -1,0 +1,40 @@
+@using Expenses.Models.Enums
+
+@* "Transaction groups | Items" switch used on Home and Transactions. *@
+<div class="btn-group btn-group-sm" role="group" aria-label="View transaction groups or items" data-testid="view-mode-switch">
+    <button type="button"
+            class="btn @(ViewMode == DashboardViewMode.TransactionGroups ? "btn-primary" : "btn-outline-primary")"
+            aria-pressed="@AriaPressed(DashboardViewMode.TransactionGroups)"
+            data-testid="view-mode-transaction-groups"
+            @onclick="() => SelectAsync(DashboardViewMode.TransactionGroups)">
+        Transaction groups
+    </button>
+    <button type="button"
+            class="btn @(ViewMode == DashboardViewMode.Items ? "btn-primary" : "btn-outline-primary")"
+            aria-pressed="@AriaPressed(DashboardViewMode.Items)"
+            data-testid="view-mode-items"
+            @onclick="() => SelectAsync(DashboardViewMode.Items)">
+        Items
+    </button>
+</div>
+
+@code {
+    [Parameter]
+    public DashboardViewMode ViewMode { get; set; } = DashboardViewMode.TransactionGroups;
+
+    [Parameter]
+    public EventCallback<DashboardViewMode> ViewModeChanged { get; set; }
+
+    // A bool would render as a bare attribute (true) or none at all (false); ARIA needs "true"/"false".
+    private string AriaPressed(DashboardViewMode viewMode) => ViewMode == viewMode ? "true" : "false";
+
+    private async Task SelectAsync(DashboardViewMode viewMode)
+    {
+        if (viewMode == ViewMode)
+        {
+            return;
+        }
+
+        await ViewModeChanged.InvokeAsync(viewMode);
+    }
+}

@@ -136,6 +136,9 @@ namespace Expenses.Migrations
                     b.Property<bool>("IsEnabled")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("MarkAsRefund")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("MatchField")
                         .HasColumnType("INTEGER");
 
@@ -221,6 +224,9 @@ namespace Expenses.Migrations
                     b.Property<Guid?>("SubcategoryId")
                         .HasColumnType("TEXT");
 
+                    b.Property<Guid?>("TransactionGroupId")
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("Type")
                         .HasColumnType("INTEGER");
 
@@ -235,9 +241,53 @@ namespace Expenses.Migrations
 
                     b.HasIndex("SubcategoryId");
 
+                    b.HasIndex("TransactionGroupId");
+
                     b.HasIndex("UserId", "Date");
 
                     b.ToTable("Transactions", (string)null);
+                });
+
+            modelBuilder.Entity("Expenses.Models.Entities.TransactionGroup", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("CategoryId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT")
+                        .UseCollation("NOCASE");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("SubcategoryId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CategoryId");
+
+                    b.HasIndex("SubcategoryId");
+
+                    b.HasIndex("UserId", "Name")
+                        .IsUnique();
+
+                    b.ToTable("TransactionGroups", (string)null);
                 });
 
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRole", b =>
@@ -429,6 +479,30 @@ namespace Expenses.Migrations
                         .HasForeignKey("SubcategoryId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("Expenses.Models.Entities.TransactionGroup", "TransactionGroup")
+                        .WithMany("Transactions")
+                        .HasForeignKey("TransactionGroupId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Category");
+
+                    b.Navigation("Subcategory");
+
+                    b.Navigation("TransactionGroup");
+                });
+
+            modelBuilder.Entity("Expenses.Models.Entities.TransactionGroup", b =>
+                {
+                    b.HasOne("Expenses.Models.Entities.Category", "Category")
+                        .WithMany()
+                        .HasForeignKey("CategoryId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("Expenses.Models.Entities.Category", "Subcategory")
+                        .WithMany()
+                        .HasForeignKey("SubcategoryId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.Navigation("Category");
 
                     b.Navigation("Subcategory");
@@ -540,6 +614,11 @@ namespace Expenses.Migrations
                 {
                     b.Navigation("Subcategories");
 
+                    b.Navigation("Transactions");
+                });
+
+            modelBuilder.Entity("Expenses.Models.Entities.TransactionGroup", b =>
+                {
                     b.Navigation("Transactions");
                 });
 #pragma warning restore 612, 618

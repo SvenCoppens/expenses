@@ -88,7 +88,8 @@ public class CategoryTransferService(
                     r.MinAmount,
                     r.MaxAmount,
                     categoriesById[r.CategoryId].Name,
-                    r.SubcategoryId is { } subId && categoriesById.TryGetValue(subId, out var sub) ? sub.Name : null))
+                    r.SubcategoryId is { } subId && categoriesById.TryGetValue(subId, out var sub) ? sub.Name : null,
+                    r.MarkAsRefund))
                 .ToList();
 
             var document = new CategoryTransferDocument(
@@ -318,6 +319,7 @@ public class CategoryTransferService(
                     MaxAmount = ruleItem.MaxAmount,
                     CategoryId = category.Id,
                     SubcategoryId = subcategory?.Id,
+                    MarkAsRefund = ruleItem.MarkAsRefund,
                     CreatedAtUtc = now
                 });
                 rulesCreated++;
@@ -434,7 +436,9 @@ public class CategoryTransferService(
                 rule.Pattern ?? string.Empty,
                 rule.MatchType,
                 rule.MinAmount,
-                rule.MaxAmount);
+                rule.MaxAmount,
+                rule.MarkAsRefund,
+                rule.TransactionTypeFilter);
 
             if (ruleError is not null)
             {

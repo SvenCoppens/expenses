@@ -150,6 +150,11 @@ else
                                 {
                                     <span class="text-muted"> / @rule.SubcategoryName</span>
                                 }
+                                @if (rule.MarkAsRefund)
+                                {
+                                    <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle ms-1"
+                                          title="Incoming payments become refunds" data-testid="rule-refund-badge">→ Refund</span>
+                                }
                             </td>
                             <td class="text-end">
                                 <div class="btn-group btn-group-sm">
@@ -195,6 +200,7 @@ else
                         <option value="@TransactionType.Expense">Expense</option>
                         <option value="@TransactionType.Income">Income</option>
                         <option value="@TransactionType.Transfer">Transfer</option>
+                        <option value="@TransactionType.Refund">Refund</option>
                     </select>
                 </div>
                 <div class="col-md-2">
@@ -214,6 +220,7 @@ else
                         <div class="alert alert-success py-2 mb-0 small">
                             Matched rule <strong>#@_testMatchResult.Priority (@_testMatchResult.RuleName)</strong>
                             → Category: <strong>@_testMatchResult.CategoryName</strong>@(string.IsNullOrWhiteSpace(_testMatchResult.SubcategoryName) ? "" : $" / {_testMatchResult.SubcategoryName}")
+                            · Type: <strong data-testid="rule-test-resulting-type">@_testMatchResult.ResolveType(_testType)</strong>
                         </div>
                     }
                     else
@@ -302,9 +309,16 @@ else
                             <label class="form-label fw-semibold">Transaction Type (optional)</label>
                             <select class="form-select" @bind="_formTypeFilter">
                                 <option value="">Any Type</option>
-                                <option value="@TransactionType.Expense">Expense</option>
+                                @if (!_formMarkAsRefund)
+                                {
+                                    <option value="@TransactionType.Expense">Expense</option>
+                                }
                                 <option value="@TransactionType.Income">Income</option>
-                                <option value="@TransactionType.Transfer">Transfer</option>
+                                @if (!_formMarkAsRefund)
+                                {
+                                    <option value="@TransactionType.Transfer">Transfer</option>
+                                    <option value="@TransactionType.Refund">Refund</option>
+                                }
                             </select>
                         </div>
                         <div class="col-md-4">
@@ -314,6 +328,18 @@ else
                         <div class="col-md-4">
                             <label class="form-label fw-semibold">Max Amount € (optional)</label>
                             <input type="number" step="0.01" min="0" class="form-control" @bind="_formMaxAmount" />
+                        </div>
+
+                        <div class="col-12">
+                            <div class="form-check">
+                                <input id="rule-mark-as-refund" class="form-check-input" type="checkbox" data-testid="rule-mark-as-refund"
+                                       checked="@_formMarkAsRefund" @onchange="OnMarkAsRefundChanged" />
+                                <label class="form-check-label" for="rule-mark-as-refund">Mark incoming payments as refund</label>
+                                <div class="form-text">
+                                    A matching Income transaction becomes a Refund in this category (for example a friend paying back their share).
+                                    Outgoing payments are never changed.
+                                </div>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -355,6 +381,17 @@ else
     private decimal? _formMinAmount;
     private decimal? _formMaxAmount;
     private bool _formIsEnabled = true;
+    private bool _formMarkAsRefund;
+
+    // Only incoming money can become a refund, so the type filter is limited to Any/Income.
+    private void OnMarkAsRefundChanged(ChangeEventArgs e)
+    {
+        _formMarkAsRefund = e.Value is bool isChecked && isChecked;
+        if (_formMarkAsRefund && !string.IsNullOrEmpty(_formTypeFilter) && _formTypeFilter != nameof(TransactionType.Income))
+        {
+            _formTypeFilter = null;
+        }
+    }
 
     // Test playground state
     private string? _testDescription;
@@ -432,6 +469,7 @@ else
         _formMinAmount = null;
         _formMaxAmount = null;
         _formIsEnabled = true;
+        _formMarkAsRefund = false;
         _showModal = true;
     }
 
@@ -449,6 +487,7 @@ else
         _formMinAmount = rule.MinAmount;
         _formMaxAmount = rule.MaxAmount;
         _formIsEnabled = rule.IsEnabled;
+        _formMarkAsRefund = rule.MarkAsRefund;
         _showModal = true;
     }
 
@@ -509,7 +548,8 @@ else
                     typeFilter,
                     _formMinAmount,
                     _formMaxAmount,
-                    _formIsEnabled));
+                    _formIsEnabled,
+                    _formMarkAsRefund));
 
                 if (!result.IsSuccess)
                 {
@@ -529,7 +569,8 @@ else
                     typeFilter,
                     _formMinAmount,
                     _formMaxAmount,
-                    _formIsEnabled));
+                    _formIsEnabled,
+                    MarkAsRefund: _formMarkAsRefund));
 
                 if (!result.IsSuccess)
                 {

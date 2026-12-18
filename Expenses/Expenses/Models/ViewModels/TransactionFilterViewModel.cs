@@ -22,6 +22,9 @@ public class TransactionFilterViewModel
     public HashSet<PaymentMethod> SelectedPaymentMethods { get; set; } = [];
     public string? SearchTerm { get; set; }
 
+    /// <summary>Only the members of this transaction group (from <c>?transactionGroupId=</c> or a group badge).</summary>
+    public Guid? TransactionGroupId { get; set; }
+
     public TransactionFilterViewModel(DateOnly? referenceDate = null)
     {
         ApplyPreset(PresetThisMonth, referenceDate);
@@ -67,6 +70,7 @@ public class TransactionFilterViewModel
         SelectedCategoryIds.Clear();
         SelectedPaymentMethods.Clear();
         SearchTerm = null;
+        TransactionGroupId = null;
         ApplyPreset(PresetThisMonth, referenceDate);
     }
 
@@ -82,7 +86,8 @@ public class TransactionFilterViewModel
             SearchTerm: string.IsNullOrWhiteSpace(SearchTerm) ? null : SearchTerm.Trim(),
             Types: SelectedTypes.Count > 0 ? [.. SelectedTypes] : null,
             IncludeUncategorized: SelectedCategoryIds.Contains(UncategorizedId),
-            PaymentMethods: SelectedPaymentMethods.Count > 0 ? [.. SelectedPaymentMethods] : null
+            PaymentMethods: SelectedPaymentMethods.Count > 0 ? [.. SelectedPaymentMethods] : null,
+            TransactionGroupId: TransactionGroupId
         );
     }
 }

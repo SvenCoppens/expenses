@@ -28,6 +28,9 @@ public class TransactionFormModel
     [StringLength(1000, ErrorMessage = "Notes cannot exceed 1000 characters.")]
     public string? Notes { get; set; }
 
+    /// <summary>Optional transaction group to add the new transaction to (expenses and refunds only).</summary>
+    public Guid? TransactionGroupId { get; set; }
+
     public CreateTransactionRequest ToRequest() => new(
         Date: Date,
         Amount: Amount,
@@ -49,5 +52,6 @@ public class TransactionFormModel
         CategoryId = null;
         SubcategoryId = null;
         Notes = null;
+        TransactionGroupId = null;
     }
 }

@@ -240,8 +240,8 @@
                                                         <span class="badge bg-light text-dark border">New</span>
                                                     }
                                                 </td>
-                                                <td class="text-end text-nowrap fw-semibold @(row.Type == TransactionType.Income ? "text-success" : "")">
-                                                    @(row.Type == TransactionType.Income ? "+" : "")@row.Amount.ToString("N2", CultureInfo.InvariantCulture) €
+                                                <td class="text-end text-nowrap fw-semibold @(row.Type == TransactionType.Income ? "text-success" : row.Type == TransactionType.Refund ? "text-warning-emphasis" : "")">
+                                                    @(row.Type is TransactionType.Income or TransactionType.Refund ? "+" : "")@row.Amount.ToString("N2", CultureInfo.InvariantCulture) €
                                                 </td>
                                             </tr>
                                         }

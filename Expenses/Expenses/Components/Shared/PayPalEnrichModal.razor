@@ -2,6 +2,7 @@
 @using System.Text
 @using Microsoft.AspNetCore.Components.Forms
 @using Expenses.Models.DTOs
+@using Expenses.Models.Enums
 @using Expenses.Services.PayPal
 
 @inject IPayPalEnrichmentService PayPalEnrichmentService
@@ -156,6 +157,10 @@
                                                         @if (!string.IsNullOrWhiteSpace(row.MatchedRuleName))
                                                         {
                                                             <span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-1">Rule: @row.MatchedRuleName</span>
+                                                        }
+                                                        @if (row.ProposedType == TransactionType.Refund)
+                                                        {
+                                                            <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle ms-1" data-testid="paypal-becomes-refund">→ Refund</span>
                                                         }
                                                     }
                                                     else if (!string.IsNullOrWhiteSpace(row.CurrentCategoryName))
@@ -356,7 +361,8 @@
                     r.ProposedDescription,
                     r.ProposedNotes,
                     r.ProposedCategoryId,
-                    r.ProposedSubcategoryId))
+                    r.ProposedSubcategoryId,
+                    r.ProposedType))
                 .ToList();
 
             var result = await PayPalEnrichmentService.ApplyEnrichmentAsync(UserId, items);

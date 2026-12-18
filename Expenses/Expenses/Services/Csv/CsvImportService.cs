@@ -3,6 +3,7 @@ using Expenses.Data;
 using Expenses.Models.DTOs;
 using Expenses.Models.Entities;
 using Expenses.Models.Enums;
+using Expenses.Services.TransactionGroups;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -230,6 +231,16 @@ public class CsvImportService(
                 await context.Categories.AddRangeAsync(newCategories, cancellationToken);
             }
 
+            // Only expenses and refunds can be in a transaction group; other rows import without one.
+            var (transactionGroups, _) = await TransactionGroupImportResolver.ResolveAsync(
+                context,
+                userId,
+                selectedTransactions
+                    .Where(r => r.Amount > 0 && !string.IsNullOrWhiteSpace(r.Description) &&
+                                TransactionGroupImportResolver.CanJoinGroup(r.Type))
+                    .Select(r => r.TransactionGroupName),
+                cancellationToken);
+
             var utcNow = DateTime.UtcNow;
             var entities = new List<Transaction>(selectedTransactions.Count);
 
@@ -271,6 +282,7 @@ public class CsvImportService(
                     CategoryId = categoryId,
                     SubcategoryId = subcategoryId,
                     PaymentMethod = Enum.IsDefined(row.PaymentMethod) ? row.PaymentMethod : PaymentMethod.Bank,
+                    TransactionGroup = TransactionGroupImportResolver.Find(transactionGroups, row.Type, row.TransactionGroupName),
                     CreatedAtUtc = utcNow
                 });
             }

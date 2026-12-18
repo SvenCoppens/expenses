@@ -5,6 +5,7 @@ using Expenses.Models.DTOs;
 using Expenses.Models.Entities;
 using Expenses.Models.Enums;
 using Expenses.Services.Rules;
+using Expenses.Services.TransactionGroups;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -85,7 +86,8 @@ public class JsonImportService(
                     r.CategoryId,
                     r.Category != null ? r.Category.Name : string.Empty,
                     r.SubcategoryId,
-                    r.Subcategory != null ? r.Subcategory.Name : null))
+                    r.Subcategory != null ? r.Subcategory.Name : null,
+                    r.MarkAsRefund))
                 .ToListAsync(cancellationToken);
 
             var minDate = parsed.Transactions.Min(t => t.Date).AddDays(-1);
@@ -119,7 +121,8 @@ public class JsonImportService(
                         tx = tx with
                         {
                             CategoryName = ruleMatch.CategoryName,
-                            SubcategoryName = ruleMatch.SubcategoryName
+                            SubcategoryName = ruleMatch.SubcategoryName,
+                            Type = ruleMatch.ResolveType(tx.Type)
                         };
                         matchedRuleName = ruleMatch.RuleName;
                     }
@@ -267,6 +270,16 @@ public class JsonImportService(
                 await context.Categories.AddRangeAsync(newCategories, cancellationToken);
             }
 
+            // Only expenses and refunds can be in a transaction group; other rows import without one.
+            var (transactionGroups, _) = await TransactionGroupImportResolver.ResolveAsync(
+                context,
+                userId,
+                selectedTransactions
+                    .Where(r => r.Amount > 0 && !string.IsNullOrWhiteSpace(r.Description) &&
+                                TransactionGroupImportResolver.CanJoinGroup(r.Type))
+                    .Select(r => r.TransactionGroupName),
+                cancellationToken);
+
             var utcNow = DateTime.UtcNow;
             List<Transaction> entities = new(selectedTransactions.Count);
 
@@ -319,6 +332,7 @@ public class JsonImportService(
                     SubcategoryId = subcategoryId,
                     Notes = notes,
                     PaymentMethod = Enum.IsDefined(row.PaymentMethod) ? row.PaymentMethod : PaymentMethod.Bank,
+                    TransactionGroup = TransactionGroupImportResolver.Find(transactionGroups, row.Type, row.TransactionGroupName),
                     CreatedAtUtc = utcNow
                 });
             }

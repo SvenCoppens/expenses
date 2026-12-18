@@ -16,7 +16,9 @@ public sealed record CategoryRuleDto(
     Guid CategoryId,
     string CategoryName,
     Guid? SubcategoryId,
-    string? SubcategoryName
+    string? SubcategoryName,
+    // A matching Income transaction becomes a Refund. Ignored for other types.
+    bool MarkAsRefund = false
 );
 
 public sealed record CreateCategoryRuleRequest(
@@ -30,7 +32,8 @@ public sealed record CreateCategoryRuleRequest(
     decimal? MinAmount = null,
     decimal? MaxAmount = null,
     bool IsEnabled = true,
-    int? Priority = null
+    int? Priority = null,
+    bool MarkAsRefund = false
 );
 
 public sealed record UpdateCategoryRuleRequest(
@@ -44,7 +47,8 @@ public sealed record UpdateCategoryRuleRequest(
     TransactionType? TransactionTypeFilter = null,
     decimal? MinAmount = null,
     decimal? MaxAmount = null,
-    bool IsEnabled = true
+    bool IsEnabled = true,
+    bool MarkAsRefund = false
 );
 
 public sealed record RuleMatchCandidate(
@@ -62,5 +66,14 @@ public sealed record RuleMatchResult(
     Guid CategoryId,
     string CategoryName,
     Guid? SubcategoryId,
-    string? SubcategoryName
-);
+    string? SubcategoryName,
+    bool MarkAsRefund = false
+)
+{
+    /// <summary>
+    /// The type the transaction gets: Income becomes Refund when the rule marks refunds; any other type is kept
+    /// (an outflow never becomes a refund).
+    /// </summary>
+    public TransactionType ResolveType(TransactionType currentType) =>
+        MarkAsRefund && currentType == TransactionType.Income ? TransactionType.Refund : currentType;
+}

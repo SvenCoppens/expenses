@@ -45,7 +45,8 @@ public class CategoryRuleService(
                     r.CategoryId,
                     r.Category != null ? r.Category.Name : string.Empty,
                     r.SubcategoryId,
-                    r.Subcategory != null ? r.Subcategory.Name : null))
+                    r.Subcategory != null ? r.Subcategory.Name : null,
+                    r.MarkAsRefund))
                 .ToListAsync(cancellationToken);
 
             return Result<IReadOnlyList<CategoryRuleDto>>.Success(rules);
@@ -72,7 +73,9 @@ public class CategoryRuleService(
             request.Pattern,
             request.MatchType,
             request.MinAmount,
-            request.MaxAmount);
+            request.MaxAmount,
+            request.MarkAsRefund,
+            request.TransactionTypeFilter);
 
         if (validationError is not null)
         {
@@ -127,6 +130,7 @@ public class CategoryRuleService(
                 MaxAmount = request.MaxAmount,
                 CategoryId = request.CategoryId,
                 SubcategoryId = request.SubcategoryId,
+                MarkAsRefund = request.MarkAsRefund,
                 CreatedAtUtc = DateTime.UtcNow
             };
 
@@ -149,7 +153,8 @@ public class CategoryRuleService(
                 entity.CategoryId,
                 categoryValidation.Value.Value.CategoryName,
                 entity.SubcategoryId,
-                categoryValidation.Value.Value.SubcategoryName));
+                categoryValidation.Value.Value.SubcategoryName,
+                entity.MarkAsRefund));
         }
         catch (Exception ex)
         {
@@ -173,7 +178,9 @@ public class CategoryRuleService(
             request.Pattern,
             request.MatchType,
             request.MinAmount,
-            request.MaxAmount);
+            request.MaxAmount,
+            request.MarkAsRefund,
+            request.TransactionTypeFilter);
 
         if (validationError is not null)
         {
@@ -212,6 +219,7 @@ public class CategoryRuleService(
             entity.CategoryId = request.CategoryId;
             entity.SubcategoryId = request.SubcategoryId;
             entity.IsEnabled = request.IsEnabled;
+            entity.MarkAsRefund = request.MarkAsRefund;
 
             await context.SaveChangesAsync(cancellationToken);
 
@@ -231,7 +239,8 @@ public class CategoryRuleService(
                 entity.CategoryId,
                 categoryValidation.Value.Value.CategoryName,
                 entity.SubcategoryId,
-                categoryValidation.Value.Value.SubcategoryName));
+                categoryValidation.Value.Value.SubcategoryName,
+                entity.MarkAsRefund));
         }
         catch (Exception ex)
         {
@@ -400,7 +409,8 @@ public class CategoryRuleService(
                     r.CategoryId,
                     r.Category != null ? r.Category.Name : string.Empty,
                     r.SubcategoryId,
-                    r.Subcategory != null ? r.Subcategory.Name : null))
+                    r.Subcategory != null ? r.Subcategory.Name : null,
+                    r.MarkAsRefund))
                 .ToListAsync(cancellationToken);
 
             if (rules.Count == 0)
@@ -423,6 +433,7 @@ public class CategoryRuleService(
                 {
                     tx.CategoryId = match.CategoryId;
                     tx.SubcategoryId = match.SubcategoryId;
+                    tx.Type = match.ResolveType(tx.Type);
                     updatedCount++;
                 }
             }
@@ -447,8 +458,16 @@ public class CategoryRuleService(
         string pattern,
         RuleMatchType matchType,
         decimal? minAmount,
-        decimal? maxAmount)
+        decimal? maxAmount,
+        bool markAsRefund = false,
+        TransactionType? transactionTypeFilter = null)
     {
+        // Only incoming money can be marked as a refund: never turn an outflow into one.
+        if (markAsRefund && transactionTypeFilter.HasValue && transactionTypeFilter.Value != TransactionType.Income)
+        {
+            return ("A rule that marks payments as refund can only filter on Income (or any type).", "INVALID_REFUND_RULE");
+        }
+
         if (string.IsNullOrWhiteSpace(pattern))
         {
             return ("Match pattern is required.", "INVALID_PATTERN");

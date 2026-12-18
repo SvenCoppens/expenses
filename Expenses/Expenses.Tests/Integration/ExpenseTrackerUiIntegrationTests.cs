@@ -14,6 +14,7 @@ using Expenses.Services.Categories;
 using Expenses.Services.Csv;
 using Expenses.Services.Json;
 using Expenses.Services.PayPal;
+using Expenses.Services.TransactionGroups;
 using Expenses.Services.Transactions;
 using Expenses.Services.Visa;
 using Expenses.Tests.Fixtures;
@@ -71,6 +72,9 @@ public sealed class ExpenseTrackerUiIntegrationTests : TestContext, IClassFixtur
         Services.AddSingleton<IJsonImportService>(realJsonImportService);
         Services.AddSingleton<IPayPalEnrichmentService>(realPayPalEnrichmentService);
         Services.AddSingleton<IVisaEnrichmentService>(realVisaEnrichmentService);
+        Services.AddSingleton<ITransactionGroupService>(new TransactionGroupService(
+            _fixture.Factory,
+            NullLogger<TransactionGroupService>.Instance));
 
         _authContext = this.AddTestAuthorization();
         _authContext.SetAuthorized("testuser@example.com");

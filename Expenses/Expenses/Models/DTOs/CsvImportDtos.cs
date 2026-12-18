@@ -16,7 +16,9 @@ public sealed record ParsedCsvTransaction(
     TransactionType Type,
     string? CategoryName = null,
     string? SubcategoryName = null,
-    PaymentMethod PaymentMethod = PaymentMethod.Bank
+    PaymentMethod PaymentMethod = PaymentMethod.Bank,
+    // Optional TransactionGroup column; found or created by name on import.
+    string? TransactionGroupName = null
 );
 
 public sealed record CsvParseResult(

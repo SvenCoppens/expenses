@@ -132,6 +132,40 @@ public class CategoryTransferServiceTests : IClassFixture<SqliteTestDbFixture>
     }
 
     [Fact]
+    public async Task ExportThenImport_RuleWithRefundTypeFilter_RoundTrips()
+    {
+        // Arrange
+        var sourceUser = await CreateUserAsync("refund-source");
+        var targetUser = await CreateUserAsync("refund-target");
+        var food = new Category { UserId = sourceUser, Name = "Food", DisplayOrder = 1 };
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.Categories.Add(food);
+            ctx.CategoryRules.Add(new CategoryRule
+            {
+                UserId = sourceUser, Name = "Friend payback", Priority = 1, MatchField = RuleMatchField.Recipient,
+                MatchType = RuleMatchType.Contains, Pattern = "Jan Peeters", CategoryId = food.Id,
+                TransactionTypeFilter = TransactionType.Refund
+            });
+            await ctx.SaveChangesAsync();
+        }
+
+        var service = CreateService();
+
+        // Act
+        var export = await service.ExportAsync(sourceUser);
+        var import = await service.ImportAsync(targetUser, ToStream(export.Value!.Content));
+
+        // Assert
+        Encoding.UTF8.GetString(export.Value.Content).Should().Contain("\"Refund\"");
+        import.IsSuccess.Should().BeTrue(import.ErrorMessage);
+
+        await using var verifyCtx = await _fixture.Factory.CreateDbContextAsync();
+        var rule = await verifyCtx.CategoryRules.AsNoTracking().SingleAsync(r => r.UserId == targetUser);
+        rule.TransactionTypeFilter.Should().Be(TransactionType.Refund);
+    }
+
+    [Fact]
     public async Task ImportAsync_IntoExistingData_MergesByNameAndSkipsDuplicateRules()
     {
         // Arrange: target already has "food" (different case) with its own rule, and an unrelated rule at priority 1

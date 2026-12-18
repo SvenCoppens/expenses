@@ -1,0 +1,339 @@
+@page "/transaction-groups"
+@attribute [Authorize]
+@rendermode InteractiveServer
+
+@using System.Globalization
+@using System.Security.Claims
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Authorization
+@using Expenses.Components.Shared
+@using Expenses.Models.DTOs
+@using Expenses.Services.Categories
+@using Expenses.Services.TransactionGroups
+
+@inject ITransactionGroupService TransactionGroupService
+@inject ICategoryService CategoryService
+
+<PageTitle>Transaction groups - Expenses</PageTitle>
+
+<div class="d-flex justify-content-between align-items-center mb-2">
+    <h2>Transaction groups</h2>
+    <a href="transactions" class="btn btn-outline-primary btn-sm">View Transactions</a>
+</div>
+<p class="text-muted small mb-4">
+    A transaction group links expenses and refunds that belong together, such as an evening out or a trip.
+    Create one from the Transactions page: select rows and choose "Add to transaction group".
+    Without a category of its own, a group counts in the category of its largest expense.
+</p>
+
+@if (!string.IsNullOrEmpty(_errorMessage))
+{
+    <div class="alert alert-danger alert-dismissible fade show" role="alert">
+        <span>@_errorMessage</span>
+        <button type="button" class="btn-close" aria-label="Close" @onclick="() => _errorMessage = null"></button>
+    </div>
+}
+
+@if (!string.IsNullOrEmpty(_successMessage))
+{
+    <div class="alert alert-success alert-dismissible fade show" role="alert">
+        <span>@_successMessage</span>
+        <button type="button" class="btn-close" aria-label="Close" @onclick="() => _successMessage = null"></button>
+    </div>
+}
+
+@if (_isLoading)
+{
+    <div class="d-flex justify-content-center my-4">
+        <div class="spinner-border text-primary" role="status">
+            <span class="visually-hidden">Loading transaction groups...</span>
+        </div>
+    </div>
+}
+else if (_groups.Count == 0)
+{
+    <div class="alert alert-info" role="status" data-testid="transaction-groups-empty">
+        No transaction groups yet.
+    </div>
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table table-hover align-middle" data-testid="transaction-groups-table">
+            <thead class="table-light">
+                <tr>
+                    <th>Name</th>
+                    <th>Dates</th>
+                    <th class="text-end">Items</th>
+                    <th class="text-end">Net</th>
+                    <th>Category</th>
+                    <th style="width: 200px;">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var group in _groups)
+                {
+                    if (_editingId == group.Id && _edit is not null)
+                    {
+                        <tr @key="group.Id" class="table-warning">
+                            <td>
+                                <input type="text" maxlength="100" class="form-control form-control-sm" data-testid="edit-transaction-group-name"
+                                       value="@_edit.Name" @onchange="e => _edit.Name = e.Value?.ToString() ?? string.Empty" />
+                                <input type="text" maxlength="1000" class="form-control form-control-sm mt-1" placeholder="Notes"
+                                       value="@_edit.Notes" @onchange="e => _edit.Notes = e.Value?.ToString()" />
+                            </td>
+                            <td>@FormatDateRange(group)</td>
+                            <td class="text-end">@group.ItemCount</td>
+                            <td class="text-end font-monospace">@FormatNet(group.NetAmount)</td>
+                            <td>
+                                <select class="form-select form-select-sm" data-testid="edit-transaction-group-category"
+                                        value="@(_edit.CategoryId?.ToString() ?? string.Empty)" @onchange="OnEditCategoryChanged">
+                                    <option value="">Automatic (largest expense)</option>
+                                    @foreach (var category in _categories)
+                                    {
+                                        <option value="@category.Id">@category.Name</option>
+                                    }
+                                </select>
+                                @if (_edit.CategoryId.HasValue && GetSubcategories(_edit.CategoryId).Any())
+                                {
+                                    <select class="form-select form-select-sm mt-1" value="@(_edit.SubcategoryId?.ToString() ?? string.Empty)"
+                                            @onchange="e => _edit.SubcategoryId = Guid.TryParse(e.Value?.ToString(), out var id) ? id : null">
+                                        <option value="">-- None --</option>
+                                        @foreach (var sub in GetSubcategories(_edit.CategoryId))
+                                        {
+                                            <option value="@sub.Id">@sub.Name</option>
+                                        }
+                                    </select>
+                                }
+                            </td>
+                            <td>
+                                <div class="d-flex gap-1">
+                                    <button type="button" class="btn btn-sm btn-success" data-testid="save-transaction-group" @onclick="SaveEditAsync">Save</button>
+                                    <button type="button" class="btn btn-sm btn-secondary" @onclick="CancelEdit">Cancel</button>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                    else
+                    {
+                        <tr @key="group.Id" data-testid="transaction-group-@group.Name">
+                            <td>
+                                <a href="@($"transactions?transactionGroupId={group.Id:D}&startDate=all")" class="fw-semibold text-decoration-none">@group.Name</a>
+                                @if (!string.IsNullOrWhiteSpace(group.Notes))
+                                {
+                                    <div class="small text-muted">@group.Notes</div>
+                                }
+                            </td>
+                            <td>@FormatDateRange(group)</td>
+                            <td class="text-end">@group.ItemCount</td>
+                            <td class="text-end font-monospace @(group.NetAmount >= 0 ? "text-danger" : "text-warning-emphasis")" data-testid="transaction-group-net">
+                                @FormatNet(group.NetAmount)
+                            </td>
+                            <td>
+                                @if (!string.IsNullOrEmpty(group.EffectiveCategoryName))
+                                {
+                                    <span>@group.EffectiveCategoryName@(string.IsNullOrEmpty(group.EffectiveSubcategoryName) ? "" : $" > {group.EffectiveSubcategoryName}")</span>
+                                }
+                                else
+                                {
+                                    <span class="text-muted">Uncategorized</span>
+                                }
+                                <span class="badge bg-light text-secondary border ms-1">@(group.CategoryOverrideId.HasValue ? "set" : "automatic")</span>
+                            </td>
+                            <td>
+                                <div class="d-flex gap-1">
+                                    <button type="button" class="btn btn-sm btn-outline-primary" data-testid="edit-transaction-group-@group.Name" @onclick="() => StartEdit(group)">Edit</button>
+                                    <button type="button" class="btn btn-sm btn-outline-danger" data-testid="dissolve-transaction-group-@group.Name" @onclick="() => PromptDissolve(group)">Dissolve</button>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+<ConfirmDialog @ref="_confirmDissolveDialog" OnConfirmed="HandleDissolveConfirmedAsync" OnCancel="() => _groupToDissolve = null" />
+
+@code {
+    [CascadingParameter]
+    private Task<AuthenticationState>? AuthStateTask { get; set; }
+
+    private string? _userId;
+    private List<TransactionGroupDto> _groups = [];
+    private List<CategoryDto> _categories = [];
+    private bool _isLoading = true;
+    private string? _errorMessage;
+    private string? _successMessage;
+
+    private Guid? _editingId;
+    private EditState? _edit;
+    private TransactionGroupDto? _groupToDissolve;
+    private ConfirmDialog? _confirmDissolveDialog;
+
+    private sealed class EditState
+    {
+        public string Name { get; set; } = string.Empty;
+        public string? Notes { get; set; }
+        public Guid? CategoryId { get; set; }
+        public Guid? SubcategoryId { get; set; }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthStateTask is not null)
+        {
+            var authState = await AuthStateTask;
+            _userId = authState.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        }
+
+        if (string.IsNullOrEmpty(_userId))
+        {
+            _isLoading = false;
+            return;
+        }
+
+        var categories = await CategoryService.GetCategoriesAsync(_userId);
+        if (categories is { IsSuccess: true, Value: not null })
+        {
+            _categories = categories.Value.ToList();
+        }
+
+        await LoadGroupsAsync();
+    }
+
+    private async Task LoadGroupsAsync()
+    {
+        if (string.IsNullOrEmpty(_userId))
+        {
+            return;
+        }
+
+        _isLoading = true;
+        var result = await TransactionGroupService.GetTransactionGroupsAsync(_userId);
+        if (result is { IsSuccess: true, Value: not null })
+        {
+            _groups = result.Value.ToList();
+        }
+        else
+        {
+            _errorMessage = result?.ErrorMessage ?? "Failed to load transaction groups.";
+        }
+        _isLoading = false;
+    }
+
+    private void StartEdit(TransactionGroupDto group)
+    {
+        _editingId = group.Id;
+        _edit = new EditState
+        {
+            Name = group.Name,
+            Notes = group.Notes,
+            CategoryId = group.CategoryOverrideId,
+            SubcategoryId = group.SubcategoryOverrideId
+        };
+        _errorMessage = null;
+    }
+
+    private void CancelEdit()
+    {
+        _editingId = null;
+        _edit = null;
+    }
+
+    private void OnEditCategoryChanged(ChangeEventArgs e)
+    {
+        if (_edit is null)
+        {
+            return;
+        }
+
+        _edit.CategoryId = Guid.TryParse(e.Value?.ToString(), out var id) ? id : null;
+        _edit.SubcategoryId = null;
+    }
+
+    private async Task SaveEditAsync()
+    {
+        if (_edit is null || !_editingId.HasValue || string.IsNullOrEmpty(_userId))
+        {
+            return;
+        }
+
+        var result = await TransactionGroupService.UpdateTransactionGroupAsync(
+            _userId,
+            _editingId.Value,
+            new UpdateTransactionGroupRequest(_edit.Name, _edit.Notes, _edit.CategoryId, _edit.SubcategoryId));
+
+        if (result is { IsSuccess: true, Value: not null })
+        {
+            var index = _groups.FindIndex(g => g.Id == result.Value.Id);
+            if (index >= 0)
+            {
+                _groups[index] = result.Value;
+            }
+            _successMessage = $"Saved transaction group '{result.Value.Name}'.";
+            _errorMessage = null;
+            CancelEdit();
+        }
+        else
+        {
+            _errorMessage = result?.ErrorMessage ?? "Failed to save the transaction group.";
+        }
+    }
+
+    private void PromptDissolve(TransactionGroupDto group)
+    {
+        _groupToDissolve = group;
+        _confirmDissolveDialog?.Show(
+            "Dissolve transaction group",
+            $"Dissolve '{group.Name}'? Its {group.ItemCount} transactions are kept; they just won't be grouped anymore.",
+            "Dissolve");
+    }
+
+    private async Task HandleDissolveConfirmedAsync()
+    {
+        if (_groupToDissolve is null || string.IsNullOrEmpty(_userId))
+        {
+            return;
+        }
+
+        var group = _groupToDissolve;
+        _groupToDissolve = null;
+
+        var result = await TransactionGroupService.DeleteTransactionGroupAsync(_userId, group.Id);
+        if (result.IsSuccess)
+        {
+            _groups.RemoveAll(g => g.Id == group.Id);
+            _successMessage = $"Dissolved transaction group '{group.Name}'. Its transactions were kept.";
+            _errorMessage = null;
+        }
+        else
+        {
+            _errorMessage = result.ErrorMessage ?? "Failed to dissolve the transaction group.";
+        }
+    }
+
+    private IEnumerable<CategoryDto> GetSubcategories(Guid? categoryId) =>
+        categoryId.HasValue
+            ? _categories.FirstOrDefault(c => c.Id == categoryId.Value)?.Subcategories ?? []
+            : [];
+
+    private static string FormatDateRange(TransactionGroupDto group)
+    {
+        if (group.FirstDate is not { } first || group.LastDate is not { } last)
+        {
+            return string.Empty;
+        }
+
+        return first == last
+            ? first.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            : $"{first.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)} – {last.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}";
+    }
+
+    // Net cost shown as an outflow; a group that got more back than it cost shows as "+".
+    private static string FormatNet(decimal net) =>
+        net >= 0m
+            ? $"-€{net.ToString("N2", CultureInfo.InvariantCulture)}"
+            : $"+€{Math.Abs(net).ToString("N2", CultureInfo.InvariantCulture)}";
+}
