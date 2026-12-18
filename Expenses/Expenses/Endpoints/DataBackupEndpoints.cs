@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Claims;
 using Expenses.Models.DTOs;
 using Expenses.Services.Backup;
+using Expenses.Services.Categories;
 using Expenses.Services.Csv;
 
 namespace Expenses.Endpoints;
@@ -14,6 +15,7 @@ public static class DataBackupEndpoints
             .RequireAuthorization();
 
         group.MapGet("/export/csv", ExportCsvAsync);
+        group.MapGet("/export/categories", ExportCategoriesAsync);
         group.MapGet("/backup/snapshot", DownloadSnapshotAsync)
             .RequireAuthorization("AdminOnly");
 
@@ -69,6 +71,26 @@ public static class DataBackupEndpoints
         }
 
         return Results.File(result.Value.Content, "text/csv; charset=utf-8", result.Value.FileName);
+    }
+
+    private static async Task<IResult> ExportCategoriesAsync(
+        ClaimsPrincipal user,
+        ICategoryTransferService categoryTransferService,
+        CancellationToken cancellationToken = default)
+    {
+        var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrWhiteSpace(userId))
+        {
+            return Results.Unauthorized();
+        }
+
+        var result = await categoryTransferService.ExportAsync(userId, cancellationToken);
+        if (!result.IsSuccess || result.Value is null)
+        {
+            return Results.Problem(result.ErrorMessage ?? "Failed to export categories.", statusCode: StatusCodes.Status500InternalServerError);
+        }
+
+        return Results.File(result.Value.Content, "application/json", result.Value.FileName);
     }
 
     private static async Task<IResult> DownloadSnapshotAsync(

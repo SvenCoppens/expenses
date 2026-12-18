@@ -20,6 +20,7 @@ public abstract class BunitTestContext : TestContext
     protected TestAuthorizationContext AuthContext { get; }
     protected ICategoryService MockCategoryService { get; }
     protected ICategoryRuleService MockCategoryRuleService { get; }
+    protected ICategoryTransferService MockCategoryTransferService { get; }
     protected ITransactionService MockTransactionService { get; }
     protected ICsvImportService MockCsvImportService { get; }
     protected ICsvExportService MockCsvExportService { get; }
@@ -39,6 +40,7 @@ public abstract class BunitTestContext : TestContext
 
         MockCategoryService = Substitute.For<ICategoryService>();
         MockCategoryRuleService = Substitute.For<ICategoryRuleService>();
+        MockCategoryTransferService = Substitute.For<ICategoryTransferService>();
         MockTransactionService = Substitute.For<ITransactionService>();
         MockCsvImportService = Substitute.For<ICsvImportService>();
         MockCsvExportService = Substitute.For<ICsvExportService>();
@@ -50,6 +52,7 @@ public abstract class BunitTestContext : TestContext
 
         Services.AddSingleton(MockCategoryService);
         Services.AddSingleton(MockCategoryRuleService);
+        Services.AddSingleton(MockCategoryTransferService);
         Services.AddSingleton(MockTransactionService);
         Services.AddSingleton(MockCsvImportService);
         Services.AddSingleton(MockCsvExportService);

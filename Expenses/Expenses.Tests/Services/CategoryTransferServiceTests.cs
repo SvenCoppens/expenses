@@ -1,0 +1,286 @@
+using System.Text;
+using System.Text.Json;
+using Expenses.Data;
+using Expenses.Models.DTOs;
+using Expenses.Models.Entities;
+using Expenses.Models.Enums;
+using Expenses.Services.Categories;
+using Expenses.Tests.Fixtures;
+using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Expenses.Tests.Services;
+
+public class CategoryTransferServiceTests : IClassFixture<SqliteTestDbFixture>
+{
+    private readonly SqliteTestDbFixture _fixture;
+
+    public CategoryTransferServiceTests(SqliteTestDbFixture fixture)
+    {
+        _fixture = fixture;
+    }
+
+    private CategoryTransferService CreateService() =>
+        new(_fixture.Factory, NullLogger<CategoryTransferService>.Instance);
+
+    private async Task<string> CreateUserAsync(string prefix)
+    {
+        var userId = $"{prefix}-{Guid.NewGuid()}";
+        await using var ctx = await _fixture.Factory.CreateDbContextAsync();
+        ctx.Users.Add(new ApplicationUser { Id = userId, UserName = userId, Email = $"{userId}@test.local" });
+        await ctx.SaveChangesAsync();
+        return userId;
+    }
+
+    /// <summary>Seeds Food (Groceries, Restaurants), Transport and two rules: Colruyt -> Food/Groceries (#1), NMBS -> Transport (#2).</summary>
+    private async Task SeedSourceDataAsync(string userId)
+    {
+        var food = new Category { UserId = userId, Name = "Food", ColorCode = "#ff0000", Icon = "bi-cart", DisplayOrder = 1 };
+        var groceries = new Category { UserId = userId, Name = "Groceries", ParentCategoryId = food.Id, DisplayOrder = 1 };
+        var restaurants = new Category { UserId = userId, Name = "Restaurants", ParentCategoryId = food.Id, DisplayOrder = 2 };
+        var transport = new Category { UserId = userId, Name = "Transport", DisplayOrder = 2 };
+
+        await using var ctx = await _fixture.Factory.CreateDbContextAsync();
+        ctx.Categories.AddRange(food, groceries, restaurants, transport);
+        ctx.CategoryRules.AddRange(
+            new CategoryRule
+            {
+                UserId = userId, Name = "Colruyt", Priority = 1, MatchField = RuleMatchField.Recipient,
+                MatchType = RuleMatchType.Contains, Pattern = "Colruyt", CategoryId = food.Id, SubcategoryId = groceries.Id,
+                TransactionTypeFilter = TransactionType.Expense, MinAmount = 1.50m, MaxAmount = 500m
+            },
+            new CategoryRule
+            {
+                UserId = userId, Name = "Train", Priority = 2, IsEnabled = false, MatchField = RuleMatchField.Description,
+                MatchType = RuleMatchType.Regex, Pattern = "^NMBS.*", CategoryId = transport.Id
+            });
+        await ctx.SaveChangesAsync();
+    }
+
+    private static MemoryStream ToStream(byte[] bytes) => new(bytes);
+
+    private static MemoryStream ToStream(string json) => new(Encoding.UTF8.GetBytes(json));
+
+    [Fact]
+    public async Task ExportAsync_WritesNestedCategoriesAndRulesByNameInPriorityOrder()
+    {
+        // Arrange
+        var userId = await CreateUserAsync("export");
+        await SeedSourceDataAsync(userId);
+
+        // Act
+        var result = await CreateService().ExportAsync(userId);
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.CategoryCount.Should().Be(2);
+        result.Value.SubcategoryCount.Should().Be(2);
+        result.Value.RuleCount.Should().Be(2);
+        result.Value.FileName.Should().EndWith(".json");
+
+        var json = Encoding.UTF8.GetString(result.Value.Content);
+        json.Should().Contain("\"matchField\": \"Recipient\"", "enums are written as readable strings");
+        json.Should().NotContain(userId, "the file must not leak user ids");
+
+        var document = JsonSerializer.Deserialize<CategoryTransferDocument>(result.Value.Content, CategoryTransferService.SerializerOptions)!;
+        document.FormatVersion.Should().Be(CategoryTransferService.CurrentFormatVersion);
+        document.Categories.Select(c => c.Name).Should().Equal("Food", "Transport");
+        document.Categories[0].Subcategories.Select(s => s.Name).Should().Equal("Groceries", "Restaurants");
+        document.Categories[0].ColorCode.Should().Be("#ff0000");
+        document.Rules.Select(r => r.Name).Should().Equal("Colruyt", "Train");
+        document.Rules[0].CategoryName.Should().Be("Food");
+        document.Rules[0].SubcategoryName.Should().Be("Groceries");
+        document.Rules[0].MinAmount.Should().Be(1.50m);
+        document.Rules[1].IsEnabled.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ImportAsync_IntoEmptyUser_RecreatesCategoriesAndRules()
+    {
+        // Arrange
+        var sourceUser = await CreateUserAsync("source");
+        var targetUser = await CreateUserAsync("target");
+        await SeedSourceDataAsync(sourceUser);
+        var service = CreateService();
+        var export = await service.ExportAsync(sourceUser);
+
+        // Act
+        var result = await service.ImportAsync(targetUser, ToStream(export.Value!.Content));
+
+        // Assert
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        result.Value.Should().Be(new CategoryTransferImportSummary(
+            CategoriesCreated: 2, SubcategoriesCreated: 2, CategoriesMatched: 0, RulesCreated: 2, RulesSkipped: 0));
+
+        await using var ctx = await _fixture.Factory.CreateDbContextAsync();
+        var categories = await ctx.Categories.AsNoTracking().Where(c => c.UserId == targetUser).ToListAsync();
+        var food = categories.Single(c => c.Name == "Food" && c.ParentCategoryId == null);
+        var groceries = categories.Single(c => c.Name == "Groceries");
+        groceries.ParentCategoryId.Should().Be(food.Id);
+        food.ColorCode.Should().Be("#ff0000");
+        food.Icon.Should().Be("bi-cart");
+
+        var rules = await ctx.CategoryRules.AsNoTracking().Where(r => r.UserId == targetUser).OrderBy(r => r.Priority).ToListAsync();
+        rules.Select(r => (r.Name, r.Priority)).Should().Equal(("Colruyt", 1), ("Train", 2));
+        rules[0].CategoryId.Should().Be(food.Id);
+        rules[0].SubcategoryId.Should().Be(groceries.Id);
+        rules[0].TransactionTypeFilter.Should().Be(TransactionType.Expense);
+        rules[0].MaxAmount.Should().Be(500m);
+        rules[1].MatchType.Should().Be(RuleMatchType.Regex);
+        rules[1].IsEnabled.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ImportAsync_IntoExistingData_MergesByNameAndSkipsDuplicateRules()
+    {
+        // Arrange: target already has "food" (different case) with its own rule, and an unrelated rule at priority 1
+        var sourceUser = await CreateUserAsync("source");
+        var targetUser = await CreateUserAsync("target");
+        await SeedSourceDataAsync(sourceUser);
+
+        var existingFood = new Category { UserId = targetUser, Name = "food", ColorCode = "#00ff00", DisplayOrder = 5 };
+        var existingGroceries = new Category { UserId = targetUser, Name = "groceries", ParentCategoryId = existingFood.Id, DisplayOrder = 1 };
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.Categories.AddRange(existingFood, existingGroceries);
+            ctx.CategoryRules.Add(new CategoryRule
+            {
+                UserId = targetUser, Name = "My own Colruyt rule", Priority = 1, MatchField = RuleMatchField.Recipient,
+                MatchType = RuleMatchType.Contains, Pattern = "colruyt", CategoryId = existingFood.Id, SubcategoryId = existingGroceries.Id,
+                TransactionTypeFilter = TransactionType.Expense, MinAmount = 1.5m, MaxAmount = 500.00m
+            });
+            await ctx.SaveChangesAsync();
+        }
+
+        var service = CreateService();
+        var export = await service.ExportAsync(sourceUser);
+
+        // Act
+        var result = await service.ImportAsync(targetUser, ToStream(export.Value!.Content));
+
+        // Assert
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        result.Value.Should().Be(new CategoryTransferImportSummary(
+            CategoriesCreated: 1, SubcategoriesCreated: 1, CategoriesMatched: 1, RulesCreated: 1, RulesSkipped: 1));
+
+        await using var verify = await _fixture.Factory.CreateDbContextAsync();
+        var categories = await verify.Categories.AsNoTracking().Where(c => c.UserId == targetUser).ToListAsync();
+        categories.Should().HaveCount(4); // food, groceries (existing) + restaurants, transport (new)
+        categories.Count(c => c.Name.Equals("Food", StringComparison.OrdinalIgnoreCase)).Should().Be(1);
+        categories.Single(c => c.Id == existingFood.Id).ColorCode.Should().Be("#00ff00", "existing categories are not overwritten");
+        categories.Single(c => c.Name == "Restaurants").ParentCategoryId.Should().Be(existingFood.Id);
+        categories.Single(c => c.Name == "Transport").DisplayOrder.Should().Be(6, "new categories go after existing ones");
+
+        var rules = await verify.CategoryRules.AsNoTracking().Where(r => r.UserId == targetUser).OrderBy(r => r.Priority).ToListAsync();
+        rules.Select(r => (r.Name, r.Priority)).Should().Equal(("My own Colruyt rule", 1), ("Train", 2));
+    }
+
+    [Fact]
+    public async Task ImportAsync_SameFileTwice_IsIdempotent()
+    {
+        // Arrange
+        var sourceUser = await CreateUserAsync("source");
+        var targetUser = await CreateUserAsync("target");
+        await SeedSourceDataAsync(sourceUser);
+        var service = CreateService();
+        var content = (await service.ExportAsync(sourceUser)).Value!.Content;
+        await service.ImportAsync(targetUser, ToStream(content));
+
+        // Act
+        var second = await service.ImportAsync(targetUser, ToStream(content));
+
+        // Assert
+        second.IsSuccess.Should().BeTrue();
+        second.Value.Should().Be(new CategoryTransferImportSummary(0, 0, 2, 0, 2));
+    }
+
+    [Fact]
+    public async Task ImportAsync_RuleWithUnknownCategory_FailsAndSavesNothing()
+    {
+        // Arrange
+        var userId = await CreateUserAsync("unknown-cat");
+        const string json = """
+            {
+              "formatVersion": 1,
+              "exportedAtUtc": "2026-12-18T10:00:00Z",
+              "categories": [ { "name": "Food", "displayOrder": 1, "subcategories": [] } ],
+              "rules": [ { "name": "Bus", "isEnabled": true, "matchField": "Description", "matchType": "Contains",
+                           "pattern": "De Lijn", "categoryName": "Transport" } ]
+            }
+            """;
+
+        // Act
+        var result = await CreateService().ImportAsync(userId, ToStream(json));
+
+        // Assert
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be("UNKNOWN_CATEGORY");
+        result.ErrorMessage.Should().Contain("Transport");
+
+        await using var ctx = await _fixture.Factory.CreateDbContextAsync();
+        (await ctx.Categories.CountAsync(c => c.UserId == userId)).Should().Be(0, "a failed import must not save anything");
+    }
+
+    [Fact]
+    public async Task ImportAsync_RuleReferencingExistingCategoryNotInFile_Succeeds()
+    {
+        // Arrange
+        var userId = await CreateUserAsync("existing-only");
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.Categories.Add(new Category { UserId = userId, Name = "Transport", DisplayOrder = 1 });
+            await ctx.SaveChangesAsync();
+        }
+
+        const string json = """
+            { "formatVersion": 1, "categories": [],
+              "rules": [ { "name": "Bus", "isEnabled": true, "matchField": "Description", "matchType": "Contains",
+                           "pattern": "De Lijn", "categoryName": "transport" } ] }
+            """;
+
+        // Act
+        var result = await CreateService().ImportAsync(userId, ToStream(json));
+
+        // Assert
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        result.Value!.RulesCreated.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData("not json at all", "INVALID_JSON")]
+    [InlineData("""{ "categories": [] }""", "INVALID_FORMAT")]
+    [InlineData("""{ "formatVersion": 99, "categories": [] }""", "UNSUPPORTED_VERSION")]
+    [InlineData("""{ "formatVersion": 1, "categories": [ { "name": "  " } ] }""", "INVALID_CATEGORY")]
+    [InlineData("""{ "formatVersion": 1, "rules": [ { "pattern": "(", "matchType": "Regex", "matchField": "Description", "categoryName": "X" } ] }""", "INVALID_REGEX")]
+    [InlineData("""{ "formatVersion": 1, "rules": [ { "pattern": "x", "matchType": "Fuzzy", "matchField": "Description", "categoryName": "X" } ] }""", "INVALID_JSON")]
+    [InlineData("""{ "formatVersion": 1, "rules": [ { "pattern": "x", "matchType": 42, "matchField": "Description", "categoryName": "X" } ] }""", "INVALID_RULE")]
+    [InlineData("""{ "formatVersion": 1, "rules": [ { "pattern": "x", "minAmount": 10, "maxAmount": 5, "categoryName": "X" } ] }""", "INVALID_AMOUNT_RANGE")]
+    public async Task ImportAsync_InvalidDocument_ReturnsFailure(string json, string expectedCode)
+    {
+        // Arrange
+        var userId = await CreateUserAsync("invalid");
+
+        // Act
+        var result = await CreateService().ImportAsync(userId, ToStream(json));
+
+        // Assert
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be(expectedCode);
+    }
+
+    [Fact]
+    public async Task ImportAsync_FileTooLarge_ReturnsFailure()
+    {
+        // Arrange
+        var userId = await CreateUserAsync("too-large");
+        var bytes = new byte[CategoryTransferService.MaxImportBytes + 1];
+
+        // Act
+        var result = await CreateService().ImportAsync(userId, ToStream(bytes));
+
+        // Assert
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be("FILE_TOO_LARGE");
+    }
+}

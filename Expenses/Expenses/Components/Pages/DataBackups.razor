@@ -3,13 +3,16 @@
 @rendermode InteractiveServer
 
 @using System.Globalization
+@using System.Security.Claims
 @using Microsoft.AspNetCore.Authorization
 @using Microsoft.AspNetCore.Components.Authorization
 @using Microsoft.AspNetCore.Components.Forms
 @using Expenses.Components.Shared
 @using Expenses.Services.Backup
+@using Expenses.Services.Categories
 
 @inject IDatabaseBackupService BackupService
+@inject ICategoryTransferService CategoryTransfer
 @inject IAuthorizationService AuthorizationService
 @inject NavigationManager NavigationManager
 
@@ -18,7 +21,7 @@
 <div class="d-flex justify-content-between align-items-center mb-4">
     <div>
         <h2 class="mb-0">Data &amp; Backups</h2>
-        <small class="text-muted">Export transactions to CSV or create and restore portable SQLite snapshots</small>
+        <small class="text-muted">Export transactions to CSV, move categories and rules between installations, or create and restore portable SQLite snapshots</small>
     </div>
 </div>
 
@@ -82,6 +85,68 @@
                         Download CSV Export
                     </a>
                     <a href="transactions" class="btn btn-outline-secondary">Import CSV / JSON</a>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Categories & Rules JSON Transfer Card -->
+    <div class="col-12 col-lg-6" data-testid="category-transfer-card">
+        <div class="card shadow-sm h-100">
+            <div class="card-header bg-white py-3">
+                <h5 class="mb-0">Categories &amp; Rules</h5>
+                <small class="text-muted">Move your categories, subcategories and category rules between installations</small>
+            </div>
+            <div class="card-body d-flex flex-column gap-4">
+                <div>
+                    <h6>Export</h6>
+                    <p class="small text-muted mb-2">
+                        Downloads a <code>.json</code> file with all your categories, subcategories and rules (in priority order). Transactions are not included.
+                    </p>
+                    <a href="/api/data/export/categories"
+                       download
+                       class="btn btn-outline-primary"
+                       data-testid="categories-export-link">
+                        Download Categories &amp; Rules (.json)
+                    </a>
+                </div>
+
+                <hr class="my-0" />
+
+                <div>
+                    <h6>Import</h6>
+                    <p class="small text-muted mb-2">
+                        Merges an exported file into your data: categories are matched by name, missing ones are added, and rules you already have are skipped.
+                        New rules are added after your existing rules. Nothing is deleted or overwritten.
+                    </p>
+                    <div class="mb-2">
+                        <InputFile id="categories-file-input"
+                                   class="form-control form-control-sm"
+                                   accept=".json,application/json"
+                                   OnChange="OnCategoriesFileSelected"
+                                   disabled="@_isImportingCategories" />
+                    </div>
+                    @if (_selectedCategoriesFile is not null)
+                    {
+                        <div class="small text-muted mb-2" data-testid="selected-categories-file-info">
+                            Selected: <strong>@_selectedCategoriesFile.Name</strong> (@FormatBytes(_selectedCategoriesFile.Size))
+                        </div>
+                    }
+                    <button type="button"
+                            class="btn btn-primary btn-sm"
+                            disabled="@(_selectedCategoriesFile is null || _isImportingCategories)"
+                            data-testid="categories-import-btn"
+                            @onclick="ImportCategoriesAsync">
+                        @if (_isImportingCategories)
+                        {
+                            <span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
+                            <span>Importing...</span>
+                        }
+                        else
+                        {
+                            <span>Import Categories &amp; Rules</span>
+                        }
+                    </button>
                 </div>
             </div>
         </div>
@@ -159,6 +224,8 @@
     private DateOnly? _exportStartDate;
     private DateOnly? _exportEndDate;
     private IBrowserFile? _selectedFile;
+    private IBrowserFile? _selectedCategoriesFile;
+    private bool _isImportingCategories;
     private bool _isRestoring;
     private bool _restoreCompleted;
     private string? _errorMessage;
@@ -190,6 +257,71 @@
         _successMessage = null;
         _restoreCompleted = false;
         _selectedFile = e.File;
+    }
+
+    private void OnCategoriesFileSelected(InputFileChangeEventArgs e)
+    {
+        _errorMessage = null;
+        _successMessage = null;
+        _restoreCompleted = false;
+        _selectedCategoriesFile = e.File;
+    }
+
+    private async Task ImportCategoriesAsync()
+    {
+        if (_selectedCategoriesFile is null)
+        {
+            return;
+        }
+
+        _isImportingCategories = true;
+        _errorMessage = null;
+        _successMessage = null;
+        _restoreCompleted = false;
+
+        try
+        {
+            var userId = AuthenticationStateTask is null
+                ? null
+                : (await AuthenticationStateTask).User.FindFirstValue(ClaimTypes.NameIdentifier);
+
+            if (string.IsNullOrWhiteSpace(userId))
+            {
+                _errorMessage = "You must be signed in to import categories.";
+                return;
+            }
+
+            if (_selectedCategoriesFile.Size > CategoryTransferService.MaxImportBytes)
+            {
+                _errorMessage = "The file exceeds the 1 MB limit.";
+                return;
+            }
+
+            await using var stream = _selectedCategoriesFile.OpenReadStream(CategoryTransferService.MaxImportBytes);
+            var result = await CategoryTransfer.ImportAsync(userId, stream);
+
+            if (result.IsSuccess && result.Value is not null)
+            {
+                var s = result.Value;
+                _successMessage =
+                    $"Import complete: {s.CategoriesCreated} categories and {s.SubcategoriesCreated} subcategories added " +
+                    $"({s.CategoriesMatched} categories already existed), {s.RulesCreated} rules added" +
+                    (s.RulesSkipped > 0 ? $", {s.RulesSkipped} rules skipped because you already have them." : ".");
+                _selectedCategoriesFile = null;
+            }
+            else
+            {
+                _errorMessage = result.ErrorMessage ?? "Failed to import categories.";
+            }
+        }
+        catch (Exception)
+        {
+            _errorMessage = "An error occurred while reading the uploaded categories file.";
+        }
+        finally
+        {
+            _isImportingCategories = false;
+        }
     }
 
     private void PromptRestoreConfirmation()

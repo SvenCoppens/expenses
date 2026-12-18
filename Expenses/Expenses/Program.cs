@@ -92,6 +92,7 @@ builder.Services.AddSingleton<IEmailSender<ApplicationUser>, IdentityNoOpEmailSe
 // Application domain services
 builder.Services.AddScoped<ICategoryService, CategoryService>();
 builder.Services.AddScoped<ICategoryRuleService, CategoryRuleService>();
+builder.Services.AddScoped<ICategoryTransferService, CategoryTransferService>();
 builder.Services.AddScoped<ITransactionService, TransactionService>();
 builder.Services.AddScoped<IDashboardService, DashboardService>();
 builder.Services.AddSingleton<ICsvTransactionParser, CsvTransactionParser>();
@@ -110,6 +111,13 @@ var app = builder.Build();
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
 {
+    // Apply pending EF Core migrations so a fresh or reset SQLite file always has the schema.
+    var dbFactory = app.Services.GetRequiredService<IDbContextFactory<ApplicationDbContext>>();
+    await using (var db = await dbFactory.CreateDbContextAsync())
+    {
+        await db.Database.MigrateAsync();
+    }
+
     app.UseMigrationsEndPoint();
 }
 else
@@ -132,4 +140,4 @@ app.MapRazorComponents<App>()
 app.MapAdditionalIdentityEndpoints();
 app.MapDataBackupEndpoints();
 
-app.Run();
+await app.RunAsync();

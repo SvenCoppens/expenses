@@ -444,7 +444,7 @@ public class CategoryRuleService(
         }
     }
 
-    private static (string Message, string Code)? ValidateRuleInput(
+    internal static (string Message, string Code)? ValidateRuleInput(
         string name,
         string pattern,
         RuleMatchType matchType,
