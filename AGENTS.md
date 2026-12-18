@@ -13,6 +13,9 @@ To preserve context and maximize prompt efficiency, DO NOT preemptively load all
 - **Database Migrations**:
   - `dotnet ef database update --project Expenses/Expenses/Expenses.csproj --startup-project Expenses/Expenses/Expenses.csproj`
 
+## Roadmap & Feature Specs
+- `NEXT_STEPS.md` — Prioritized roadmap. Section 0 lists planned features with their specs in `agents/specs/feature-*.md`; load only the spec of the feature you are working on, and set its status in the table when you start or finish it.
+
 ## Lazy-Loaded Standards Registry (Load on demand)
 - `@agents/standards/global/coding-rules.md` — Safety-critical Golden Rules: stream and file resource cleanup, N+1 query elimination in batch imports, strict `decimal` type for monetary amounts, immutable record DTOs, and UTC timestamp enforcement.
 - `@agents/standards/global/development.md` — Service dependency injection lifetimes, Result/OperationResult pattern, uniform transaction parser strategy (`ITransactionParser<TInput>`), and feature implementation checklist.

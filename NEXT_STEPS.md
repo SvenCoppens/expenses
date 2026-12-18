@@ -1,6 +1,32 @@
 # Next Steps & Roadmap
 
+## 0. Planned Features With Specs (start a new session per feature)
+Each spec is self-contained: background with file references, acceptance criteria, tests and open questions.
+
+| Order | Feature | Spec | Status |
+|---|---|---|---|
+| 1 | Refunds & reimbursements (refund reduces its category's spend instead of counting as income) | `agents/specs/feature-refunds.md` | Planned |
+| 2 | "Paid with" filter on the Home dashboard | `agents/specs/feature-dashboard-payment-method-filter.md` | Planned |
+| 3 | Apply category rules during CSV import | `agents/specs/feature-csv-import-category-rules.md` | Idea, not yet approved |
+
+### Smaller items (no spec needed)
+- **[Security] Update `Microsoft.AspNetCore.Identity.EntityFrameworkCore`** (`Expenses/Expenses/Expenses.csproj`, currently 10.0.9): build warning `NU1902`, advisory `GHSA-47j5-f64q-w7xc` (moderate). Update to the latest 10.0.x patch together with the other `Microsoft.AspNetCore.*` / `Microsoft.EntityFrameworkCore.*` packages so versions stay aligned, then run the full test suite.
+- **Dutch PayPal CSV headers (idea):** `PayPalActivityParser` only recognises the English activity-download headers (Date, Name, Type, Status, Gross, Item Title). Accept the Dutch export headers too, or keep documenting "download in English".
+
+### Ideas (not decided)
+- **Fixed vs. variable costs:** a flag on main categories so the dashboard can split fixed costs (Wonen, Verzekeringen, Abonnementen) from variable ones.
+- **Budgets per category:** monthly budget per main category with progress bars on Home.
+
+### Done recently (for context)
+- Payment method on transactions (`PaymentMethod` enum: Bank, Maaltijdcheques, Mobiliteitsbudget, Cash): set on import, add and edit; "Paid with" filter on Transactions and CSV export.
+- Bank JSON `category` field (CASH, INCOME) is no longer imported; CASH special cases removed. Deleting a category that is in use can now uncategorize its transactions (`ICategoryService.DeleteCategoryAndUncategorizeAsync`).
+- Move subcategories between main categories, and move a main category under another one (its subcategories are lifted).
+- Category & rule JSON export/import (Data & Backups page); whitespace-tolerant rule matching; Home drill-down to Transactions including Uncategorized.
+
+---
+
 ## 1. Multi-Account Tracking (High Priority Feature)
+- **Partly covered:** transactions now carry a `PaymentMethod` (Bank, MealVouchers, MobilityBudget, Cash). A full `Account` entity would replace or extend that enum; migrate existing `PaymentMethod` values into accounts instead of adding a second, parallel concept.
 - Introduce an `Account` entity (e.g., Checking, Savings, Stocks/Investments, Meal Vouchers, Cash) scoped per user.
 - Link `Transaction` records to an `AccountId` (and optional destination account for `Transfer` transactions so transfers move balances between accounts without distorting income/expense totals).
 - Add account management UI (create/edit/archive accounts, initial balance, account type, currency/institution label).
