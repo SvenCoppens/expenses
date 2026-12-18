@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 using Expenses.Models.DTOs;
 using Expenses.Models.Enums;
@@ -72,17 +73,48 @@ public static class CategoryRuleEvaluator
             return false;
         }
 
-        var trimmedInput = input.Trim();
-        var trimmedPattern = pattern.Trim();
+        // Bank exports often pad fields with repeated or non-breaking spaces ("KREME   MERELBEKE"),
+        // which the UI renders as a single space. Collapse all whitespace so rules match what the user sees.
+        var normalizedInput = NormalizeWhitespace(input);
 
         return matchType switch
         {
-            RuleMatchType.Contains => trimmedInput.Contains(trimmedPattern, StringComparison.OrdinalIgnoreCase),
-            RuleMatchType.Equals => string.Equals(trimmedInput, trimmedPattern, StringComparison.OrdinalIgnoreCase),
-            RuleMatchType.StartsWith => trimmedInput.StartsWith(trimmedPattern, StringComparison.OrdinalIgnoreCase),
-            RuleMatchType.Regex => TryRegexMatch(trimmedInput, trimmedPattern),
+            RuleMatchType.Contains => normalizedInput.Contains(NormalizeWhitespace(pattern), StringComparison.OrdinalIgnoreCase),
+            RuleMatchType.Equals => string.Equals(normalizedInput, NormalizeWhitespace(pattern), StringComparison.OrdinalIgnoreCase),
+            RuleMatchType.StartsWith => normalizedInput.StartsWith(NormalizeWhitespace(pattern), StringComparison.OrdinalIgnoreCase),
+            // The regex pattern is left untouched so constructs like \s+ or literal spacing keep their meaning.
+            RuleMatchType.Regex => TryRegexMatch(normalizedInput, pattern.Trim()),
             _ => false
         };
+    }
+
+    /// <summary>
+    /// Trims the text and replaces every run of whitespace (spaces, tabs, line breaks, non-breaking and other
+    /// Unicode spaces) with a single regular space.
+    /// </summary>
+    internal static string NormalizeWhitespace(string value)
+    {
+        var builder = new StringBuilder(value.Length);
+        var pendingSpace = false;
+
+        foreach (var ch in value)
+        {
+            if (char.IsWhiteSpace(ch))
+            {
+                pendingSpace = builder.Length > 0;
+                continue;
+            }
+
+            if (pendingSpace)
+            {
+                builder.Append(' ');
+                pendingSpace = false;
+            }
+
+            builder.Append(ch);
+        }
+
+        return builder.ToString();
     }
 
     private static bool TryRegexMatch(string input, string pattern)
