@@ -1,0 +1,432 @@
+@implements IDisposable
+
+@using System.Globalization
+@using Expenses.Models.DTOs
+@using Expenses.Models.Enums
+@using Expenses.Components.Shared
+@using Expenses.Services.Insights
+
+@inject IInsightsService Insights
+
+@* Insights "Trends" tab: spending per category per month, compared with what is normal for the user. *@
+<div class="card mb-3 p-3 bg-light shadow-sm">
+    <div class="row g-2 align-items-end">
+        <div class="col-6 col-md-3 col-xl-2">
+            <label class="form-label small" for="trends-month">Month</label>
+            <input type="month"
+                   id="trends-month"
+                   class="form-control form-control-sm"
+                   data-testid="trends-month"
+                   value="@ToMonthValue(_selectedMonth)"
+                   max="@ToMonthValue(_trends?.CurrentMonth)"
+                   @onchange="OnMonthChangedAsync" />
+        </div>
+        <div class="col-6 col-md-3 col-xl-2">
+            <label class="form-label small" for="trends-month-count">Period</label>
+            <select id="trends-month-count" class="form-select form-select-sm" data-testid="trends-month-count"
+                    @bind="_monthCount" @bind:after="LoadAsync">
+                @foreach (var count in InsightsService.AllowedMonthCounts)
+                {
+                    <option value="@count">Last @count months</option>
+                }
+            </select>
+        </div>
+        <div class="col-6 col-md-3 col-xl-3">
+            <label class="form-label small" for="trends-sort">Sort by</label>
+            <select id="trends-sort" class="form-select form-select-sm" data-testid="trends-sort"
+                    @bind="_sort" @bind:after="ApplySort">
+                <option value="@CategoryTrendSort.IncreaseVsBaseline">Largest increase vs. normal</option>
+                <option value="@CategoryTrendSort.SelectedMonthTotal">Spending this month</option>
+                <option value="@CategoryTrendSort.Name">Name</option>
+            </select>
+        </div>
+        <div class="col-6 col-md-3 col-xl-5 text-md-end">
+            <TransactionGroupViewSwitch ViewMode="_viewMode" ViewModeChanged="OnViewModeChangedAsync" />
+        </div>
+    </div>
+</div>
+
+@if (!string.IsNullOrEmpty(_errorMessage))
+{
+    <div class="alert alert-danger" role="alert" data-testid="trends-error">@_errorMessage</div>
+}
+
+@if (_isLoading && _trends is null)
+{
+    <div class="text-center py-5">
+        <div class="spinner-border text-primary" role="status">
+            <span class="visually-hidden">Loading trends...</span>
+        </div>
+    </div>
+}
+else if (_trends is not null)
+{
+    var selectedLabel = _trends.Months[^1].Label;
+
+    if (_trends.SelectedMonthInProgress)
+    {
+        <div class="alert alert-info py-2 small" data-testid="trends-in-progress">
+            @selectedLabel is still in progress: its amounts are not final and are not shaded.
+        </div>
+    }
+
+    if (_rows.Count == 0)
+    {
+        <div class="text-center text-muted py-5" data-testid="trends-empty">
+            No spending in the last @_trends.Months.Count months up to @selectedLabel.
+        </div>
+    }
+    else
+    {
+        <div class="card shadow-sm">
+            <div class="table-responsive trends-table-wrapper">
+                <table class="table table-sm table-hover align-middle mb-0 trends-table" data-testid="trends-table">
+                    <thead class="table-light">
+                        <tr>
+                            <th scope="col" class="trends-name-col">Category</th>
+                            <th scope="col" class="text-end" title="Spending in @selectedLabel">@ShortLabel(_trends.Months[^1])</th>
+                            <th scope="col" class="text-end" title="Median of the @InsightsService.BaselineMonths months before @selectedLabel">Normal</th>
+                            <th scope="col" class="text-end" title="@selectedLabel compared with normal">vs. normal</th>
+                            <th scope="col" class="text-end" title="The same month one year earlier">Last year</th>
+                            <th scope="col" class="text-end" title="January up to @selectedLabel, compared with the same months last year">Year to date</th>
+                            <th scope="col" class="text-end trends-divider" title="The 12 months up to @selectedLabel, compared with the 12 before">12 months</th>
+                            @foreach (var month in _trends.Months)
+                            {
+                                <th scope="col" class="text-end text-nowrap trends-month-col" data-testid="trends-month-header-@MonthId(month)">
+                                    @ShortLabel(month)
+                                    @if (month.InProgress)
+                                    {
+                                        <span class="badge bg-info-subtle text-info-emphasis ms-1" title="In progress">…</span>
+                                    }
+                                </th>
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var row in _rows)
+                        {
+                            var key = RowKey(row);
+                            var expandable = row.Subcategories.Any(s => s.SubcategoryId.HasValue);
+                            var expanded = expandable && _expanded.Contains(key);
+
+                            @RenderRow(row, expandable, expanded, () => Toggle(key))
+
+                            if (expanded)
+                            {
+                                foreach (var sub in row.Subcategories)
+                                {
+                                    @RenderRow(sub, false, false, null)
+                                }
+                            }
+                        }
+                    </tbody>
+                    <tfoot>
+                        @RenderRow(_trends.Total, false, false, null)
+                        @RenderRow(_trends.Essential, false, false, null)
+                        @RenderRow(_trends.Discretionary, false, false, null)
+                    </tfoot>
+                </table>
+            </div>
+        </div>
+
+        <p class="small text-muted mt-2 mb-0">
+            Normal = the median of the @InsightsService.BaselineMonths months before @selectedLabel; it needs spending in at least
+            @InsightsService.MinBaselineMonthsWithData of them, otherwise "–". Cells are shaded against normal:
+            <span class="trends-legend trend-shade-down-2">below</span>
+            <span class="trends-legend trend-shade-0">within ±15%</span>
+            <span class="trends-legend trend-shade-up-2">above</span>.
+            Category amounts are expenses minus refunds, at least €0; the subtotals are net. Click an amount to see its transactions.
+        </p>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public string UserId { get; set; } = string.Empty;
+
+    private CategoryTrendsDto? _trends;
+    private IReadOnlyList<CategoryTrendRowDto> _rows = [];
+    private DateOnly? _selectedMonth;
+    private int _monthCount = 12;
+    private CategoryTrendSort _sort = CategoryTrendSort.IncreaseVsBaseline;
+    // Not remembered: every visit starts in the Transaction groups view, like Home and Transactions.
+    private DashboardViewMode _viewMode = DashboardViewMode.TransactionGroups;
+    private readonly HashSet<string> _expanded = [];
+    private bool _isLoading = true;
+    private string? _errorMessage;
+    private CancellationTokenSource? _loadCts;
+
+    // Category amounts are expenses minus refunds, so drill-down links filter on both types.
+    private static readonly string SpendingTypesQuery = $"type={TransactionType.Expense}&type={TransactionType.Refund}";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        if (string.IsNullOrEmpty(UserId))
+        {
+            _isLoading = false;
+            return;
+        }
+
+        _loadCts?.Cancel();
+        _loadCts?.Dispose();
+        _loadCts = new CancellationTokenSource();
+        var ct = _loadCts.Token;
+
+        _isLoading = true;
+        _errorMessage = null;
+
+        try
+        {
+            var result = await Insights.GetCategoryTrendsAsync(UserId, _selectedMonth, _monthCount, _viewMode, ct);
+            if (ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (result.IsSuccess && result.Value is { } trends)
+            {
+                _trends = trends;
+                // The service picks the default month (the last completed one).
+                _selectedMonth = trends.SelectedMonth;
+                ApplySort();
+            }
+            else
+            {
+                _errorMessage = result.ErrorMessage ?? "Failed to load category trends.";
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded by a newer request.
+        }
+        finally
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                _isLoading = false;
+            }
+        }
+    }
+
+    private void ApplySort()
+    {
+        _rows = _trends is null ? [] : CategoryTrendSorter.Sort(_trends.Rows, _sort);
+    }
+
+    private async Task OnMonthChangedAsync(ChangeEventArgs e)
+    {
+        if (DateOnly.TryParseExact($"{e.Value}-01", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var month))
+        {
+            _selectedMonth = month;
+            await LoadAsync();
+        }
+    }
+
+    private async Task OnViewModeChangedAsync(DashboardViewMode viewMode)
+    {
+        _viewMode = viewMode;
+        await LoadAsync();
+    }
+
+    private void Toggle(string key)
+    {
+        if (!_expanded.Add(key))
+        {
+            _expanded.Remove(key);
+        }
+    }
+
+    private RenderFragment RenderRow(CategoryTrendRowDto row, bool expandable, bool expanded, Action? toggle) => __builder =>
+    {
+        var isSubtotal = row.Kind is TrendRowKind.Total or TrendRowKind.Essential or TrendRowKind.Discretionary;
+        var isSub = row.Kind == TrendRowKind.Subcategory;
+        var rowClass = row.Kind switch
+        {
+            TrendRowKind.Total => "fw-semibold trends-total-row",
+            TrendRowKind.Essential or TrendRowKind.Discretionary => "text-muted small",
+            TrendRowKind.Subcategory => "small trends-sub-row",
+            _ => ""
+        };
+
+        <tr class="@rowClass" data-testid="trend-row-@row.Name">
+            <th scope="row" class="trends-name-col fw-normal">
+                <div class="d-flex align-items-center gap-2 @(isSub ? "ps-4" : "")">
+                    @if (expandable && toggle is not null)
+                    {
+                        <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none text-dark trends-toggle"
+                                aria-expanded="@(expanded ? "true" : "false")"
+                                data-testid="trend-toggle-@row.Name"
+                                @onclick="toggle">
+                            @(expanded ? "▾" : "▸")
+                        </button>
+                    }
+                    else if (!isSub && !isSubtotal)
+                    {
+                        <span class="trends-toggle-spacer"></span>
+                    }
+                    @if (!isSubtotal)
+                    {
+                        <span class="trends-dot" style="background-color: @row.ColorCode;"></span>
+                    }
+                    <span class="@((row.Kind is TrendRowKind.Category or TrendRowKind.Uncategorized or TrendRowKind.Total) ? "fw-semibold" : "")">@row.Name</span>
+                </div>
+            </th>
+            <td class="text-end fw-semibold" data-testid="trend-selected-@row.Name">@FormatSpend(row.SelectedAmount)</td>
+            <td class="text-end" data-testid="trend-baseline-@row.Name">@(row.Baseline is { } b ? FormatSpend(b) : "–")</td>
+            <td class="text-end text-nowrap @DeltaClass(row.DeltaAmount)" data-testid="trend-delta-@row.Name">
+                @if (row.DeltaAmount is { } delta)
+                {
+                    <span>@FormatDelta(delta)</span>
+                    @if (row.DeltaPercent is { } pct)
+                    {
+                        <small class="ms-1">(@FormatPercent(pct))</small>
+                    }
+                }
+                else
+                {
+                    <span class="text-muted">–</span>
+                }
+            </td>
+            <td class="text-end" data-testid="trend-last-year-@row.Name">@(row.SameMonthLastYear is { } ly ? FormatSpend(ly) : "–")</td>
+            <td class="text-end text-nowrap" data-testid="trend-ytd-@row.Name"
+                title="@(row.PreviousYearToDate is { } prevYtd ? $"Same period last year: {FormatSpend(prevYtd)}" : "Not enough history for last year")">
+                @FormatSpend(row.YearToDate)
+                @if (row.YearToDateDeltaPercent is { } ytdPct)
+                {
+                    <small class="ms-1 @DeltaClass(ytdPct)">@FormatPercent(ytdPct)</small>
+                }
+            </td>
+            <td class="text-end text-nowrap trends-divider" data-testid="trend-12m-@row.Name"
+                title="@(row.Previous12Months is { } prev12 ? $"The 12 months before: {FormatSpend(prev12)}" : "Not enough history for the 12 months before")">
+                @FormatSpend(row.Last12Months)
+                @if (row.Last12MonthsDeltaPercent is { } l12Pct)
+                {
+                    <small class="ms-1 @DeltaClass(l12Pct)">@FormatPercent(l12Pct)</small>
+                }
+            </td>
+            @for (var i = 0; i < row.Cells.Count; i++)
+            {
+                var cell = row.Cells[i];
+                var month = _trends!.Months[i];
+                var url = BuildDrillDownUrl(row, month);
+                <td class="text-end text-nowrap trend-cell @ShadeClass(cell.ShadeLevel)"
+                    data-testid="trend-cell-@row.Name-@MonthId(month)"
+                    title="@CellTitle(row, cell, month)">
+                    @if (!month.HasHistory)
+                    {
+                        <span class="text-muted">–</span>
+                    }
+                    else if (url is not null && cell.Amount != 0m)
+                    {
+                        <a href="@url" class="text-reset text-decoration-none">@FormatSpend(cell.Amount)</a>
+                    }
+                    else
+                    {
+                        <span class="@(cell.Amount == 0m ? "text-muted" : "")">@FormatSpend(cell.Amount)</span>
+                    }
+                </td>
+            }
+        </tr>
+    };
+
+    /// <summary>Transactions of the row's (sub)category in the month; null for the Essential/Discretionary rows.</summary>
+    private static string? BuildDrillDownUrl(CategoryTrendRowDto row, TrendMonthDto month)
+    {
+        var categoryFilter = row.Kind switch
+        {
+            TrendRowKind.Category => $"&categoryId={row.CategoryId:D}",
+            // The "General" row has no subcategory of its own: show the main category.
+            TrendRowKind.Subcategory => $"&categoryId={(row.SubcategoryId ?? row.CategoryId):D}",
+            TrendRowKind.Uncategorized => "&uncategorized=true",
+            TrendRowKind.Total => "",
+            _ => null
+        };
+
+        if (categoryFilter is null)
+        {
+            return null;
+        }
+
+        var start = month.FirstDay.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var end = month.LastDay.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        return $"transactions?startDate={start}&endDate={end}{categoryFilter}&{SpendingTypesQuery}";
+    }
+
+    private static string CellTitle(CategoryTrendRowDto row, TrendCellDto cell, TrendMonthDto month)
+    {
+        if (!month.HasHistory)
+        {
+            return $"{month.Label}: no data yet";
+        }
+
+        var title = $"{row.Name}, {month.Label}: {FormatSpend(cell.Amount, decimals: true)}";
+        if (cell.RefundSurplus > 0m)
+        {
+            title += $" (refunds exceeded spending by {FormatSpend(cell.RefundSurplus, decimals: true)})";
+        }
+
+        if (month.InProgress)
+        {
+            title += " - in progress";
+        }
+
+        return title;
+    }
+
+    internal static string ShadeClass(int? level) => level switch
+    {
+        null => "",
+        0 => "trend-shade-0",
+        > 0 => $"trend-shade-up-{Math.Min(level.Value, 3)}",
+        _ => $"trend-shade-down-{Math.Min(-level.Value, 3)}"
+    };
+
+    // More spending than normal is the thing to watch: red; less: green.
+    private static string DeltaClass(decimal? delta) => delta switch
+    {
+        > 0m => "text-danger",
+        < 0m => "text-success",
+        _ => "text-muted"
+    };
+
+    private static string RowKey(CategoryTrendRowDto row) => row.CategoryId?.ToString() ?? row.Kind.ToString();
+
+    private static string MonthId(TrendMonthDto month) => month.FirstDay.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+
+    private static string ShortLabel(TrendMonthDto month) =>
+        month.FirstDay.ToString("MMM yy", CultureInfo.InvariantCulture);
+
+    private static string ToMonthValue(DateOnly? month) =>
+        month?.ToString("yyyy-MM", CultureInfo.InvariantCulture) ?? "";
+
+    // A spending amount: "€x", or "+€x" when refunds made it negative (same convention as the dashboard).
+    private static string FormatSpend(decimal amount, bool decimals = false)
+    {
+        var text = $"€{Math.Abs(amount).ToString(decimals ? "N2" : "N0", CultureInfo.InvariantCulture)}";
+        return amount < 0m ? $"+{text}" : text;
+    }
+
+    private static string FormatDelta(decimal delta) =>
+        delta switch
+        {
+            > 0m => $"+€{delta.ToString("N0", CultureInfo.InvariantCulture)}",
+            < 0m => $"-€{Math.Abs(delta).ToString("N0", CultureInfo.InvariantCulture)}",
+            _ => "€0"
+        };
+
+    private static string FormatPercent(decimal percent) =>
+        percent > 0m
+            ? $"+{percent.ToString("0", CultureInfo.InvariantCulture)}%"
+            : $"{percent.ToString("0", CultureInfo.InvariantCulture)}%";
+
+    public void Dispose()
+    {
+        _loadCts?.Cancel();
+        _loadCts?.Dispose();
+    }
+}

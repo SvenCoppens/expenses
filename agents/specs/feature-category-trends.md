@@ -1,6 +1,13 @@
 # Feature: Category Trends & Comparison (Insights page) - Architecture Plan
 
-Status: **Planned** (spec agreed 2026-12-18, not started)
+Status: **Done** 2026-12-18 (build and tests green)
+
+Implementation notes:
+- `Services/Insights/SpendingEntryBuilder.cs` holds the "Transaction groups | Items" entry logic moved out of `DashboardService`; `MonthlySpendingCalculator` turns those entries into net spend per (month, category, subcategory). The dashboard uses both (its monthly figures come from the calculator), so a month's numbers match on both pages.
+- "History" starts at the user's first transaction (one scalar query): months before it show "–", are left out of the baseline, and make last-year / previous-12-months comparisons "–" instead of a misleading €0. Months without spending in a category, after that, count as €0 in its median.
+- Cells are shaded against the row's baseline for the selected month; the current (in-progress) month is never shaded.
+- No `subcategoryId` query parameter was needed: `Transactions.razor`'s `categoryId` already accepts a subcategory id. The "General" row links to its main category.
+- `CategoryColorResolver` (Services/Categories) is shared by the dashboard and Insights. `TimeProvider` is registered for "today".
 
 Decisions taken with the user:
 1. "Normal spending" for a category = the **median of its previous 6 completed months**. Same month last year is shown next to it for seasonal costs.
@@ -36,11 +43,11 @@ As a user, I want to see each category's spending month by month and compared wi
 
 ### Acceptance Criteria
 
-- [ ] Shared monthly aggregation extracted from `DashboardService` into `Services/Insights/MonthlySpendingCalculator.cs` (or similar): input = transactions + view mode, output = net spend per (month, category, subcategory) with surplus. `DashboardService` and this feature use the same code, so numbers match the dashboard for the same month.
-- [ ] `IInsightsService.GetCategoryTrendsAsync(userId, selectedMonth, monthCount, viewMode)` returns rows (category, subcategories, per-month amounts, baseline, deltas, same month last year, YTD vs last YTD, 12 vs previous 12) and the totals / essential / discretionary rows. One query for the needed date range (selected month back 24 months, to have last year's data) plus the group-member query from the groups logic.
-- [ ] `Components/Pages/Insights.razor` at `/insights` with tabs (Trends active; Outliers and Recurring payments tabs added by their specs), nav item "Insights" in `NavMenu.razor`.
-- [ ] Trends tab: month selector, period length (6/12/24), view switch (`TransactionGroupViewSwitch`), sort select, the table with shading, expandable subcategories, an "in progress" marker on the current month, "-" when there's no baseline.
-- [ ] Drill-down URLs to `Transactions` use the existing query parameters (`categoryId`, `startDate`, `endDate`; subcategory: check `Transactions.razor` `ApplyQueryParameters` and add a `subcategoryId` parameter if missing).
+- [x] Shared monthly aggregation extracted from `DashboardService` into `Services/Insights/MonthlySpendingCalculator.cs` (or similar): input = transactions + view mode, output = net spend per (month, category, subcategory) with surplus. `DashboardService` and this feature use the same code, so numbers match the dashboard for the same month.
+- [x] `IInsightsService.GetCategoryTrendsAsync(userId, selectedMonth, monthCount, viewMode)` returns rows (category, subcategories, per-month amounts, baseline, deltas, same month last year, YTD vs last YTD, 12 vs previous 12) and the totals / essential / discretionary rows. One query for the needed date range (selected month back 24 months, to have last year's data) plus the group-member query from the groups logic.
+- [x] `Components/Pages/Insights.razor` at `/insights` with tabs (Trends active; Outliers and Recurring payments tabs added by their specs), nav item "Insights" in `NavMenu.razor`.
+- [x] Trends tab: month selector, period length (6/12/24), view switch (`TransactionGroupViewSwitch`), sort select, the table with shading, expandable subcategories, an "in progress" marker on the current month, "-" when there's no baseline.
+- [x] Drill-down URLs to `Transactions` use the existing query parameters (`categoryId`, `startDate`, `endDate`; subcategory: check `Transactions.razor` `ApplyQueryParameters` and add a `subcategoryId` parameter if missing).
 
 ### Non-Functional Requirements
 

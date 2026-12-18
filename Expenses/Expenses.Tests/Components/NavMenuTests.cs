@@ -83,6 +83,33 @@ public sealed class NavMenuTests : BunitTestContext
     }
 
     [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 0)]
+    public void NavMenu_ShowsInsightsLinkOnlyWhenAuthenticated(bool isAuthenticated, int expectedLinks)
+    {
+        // Arrange
+        if (isAuthenticated)
+        {
+            AuthContext.SetAuthorized("testuser@example.com");
+        }
+        else
+        {
+            AuthContext.SetNotAuthorized();
+        }
+
+        // Act
+        var cut = RenderComponent<NavMenu>();
+
+        // Assert
+        var insightsLinks = cut.FindAll("nav a").Where(a => a.GetAttribute("href") == "insights").ToList();
+        insightsLinks.Should().HaveCount(expectedLinks);
+        if (expectedLinks == 1)
+        {
+            insightsLinks.Single().TextContent.Should().Contain("Insights");
+        }
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void NavMenu_DoesNotRenderObsoleteRoutes(bool isAuthenticated)

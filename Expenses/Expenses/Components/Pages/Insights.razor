@@ -1,0 +1,57 @@
+@page "/insights"
+@rendermode InteractiveServer
+
+@using System.Security.Claims
+@using Microsoft.AspNetCore.Authorization
+@using Expenses.Components.Insights
+
+@attribute [Authorize]
+
+<PageTitle>Insights - Expenses</PageTitle>
+
+<div class="mb-3">
+    <h2 class="mb-0">Insights</h2>
+    <small class="text-muted">Where your spending drifts compared with what is normal for you</small>
+</div>
+
+@* Outliers and Recurring payments get their own tabs in later features. *@
+<ul class="nav nav-tabs mb-3" role="tablist" data-testid="insights-tabs">
+    <li class="nav-item" role="presentation">
+        <button type="button"
+                class="nav-link @(_activeTab == TrendsTab ? "active" : "")"
+                role="tab"
+                aria-selected="@(_activeTab == TrendsTab ? "true" : "false")"
+                data-testid="insights-tab-trends"
+                @onclick="() => _activeTab = TrendsTab">
+            Trends
+        </button>
+    </li>
+</ul>
+
+@if (string.IsNullOrEmpty(_userId))
+{
+    <div class="alert alert-warning">Sign in to see your insights.</div>
+}
+else if (_activeTab == TrendsTab)
+{
+    <CategoryTrendsTab UserId="@_userId" />
+}
+
+@code {
+    private const string TrendsTab = "trends";
+
+    [CascadingParameter]
+    private Task<AuthenticationState>? AuthenticationStateTask { get; set; }
+
+    private string? _userId;
+    private string _activeTab = TrendsTab;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthenticationStateTask is not null)
+        {
+            var authState = await AuthenticationStateTask;
+            _userId = authState.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        }
+    }
+}

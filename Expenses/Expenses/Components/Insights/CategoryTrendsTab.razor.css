@@ -1,0 +1,86 @@
+.trends-table-wrapper {
+    max-height: 75vh;
+}
+
+.trends-table {
+    font-size: 0.875rem;
+}
+
+/* The category column stays visible while the month columns scroll. */
+.trends-name-col {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background-color: var(--bs-body-bg, #ffffff);
+    min-width: 200px;
+    max-width: 260px;
+}
+
+thead .trends-name-col {
+    background-color: var(--bs-tertiary-bg, #f8f9fa);
+    z-index: 2;
+}
+
+.trends-divider {
+    border-right: 2px solid #dee2e6;
+}
+
+.trends-month-col {
+    min-width: 72px;
+}
+
+.trends-dot {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.trends-toggle,
+.trends-toggle-spacer {
+    display: inline-block;
+    width: 14px;
+    line-height: 1;
+}
+
+.trends-total-row th,
+.trends-total-row td {
+    border-top: 2px solid #adb5bd;
+}
+
+/* Shading against the row's normal spending: green below, red above, stronger the bigger the difference. */
+.trend-shade-0 {
+    background-color: transparent;
+}
+
+.trend-shade-up-1 {
+    background-color: rgba(220, 53, 69, 0.12);
+}
+
+.trend-shade-up-2 {
+    background-color: rgba(220, 53, 69, 0.24);
+}
+
+.trend-shade-up-3 {
+    background-color: rgba(220, 53, 69, 0.4);
+}
+
+.trend-shade-down-1 {
+    background-color: rgba(25, 135, 84, 0.12);
+}
+
+.trend-shade-down-2 {
+    background-color: rgba(25, 135, 84, 0.24);
+}
+
+.trend-shade-down-3 {
+    background-color: rgba(25, 135, 84, 0.4);
+}
+
+.trends-legend {
+    display: inline-block;
+    padding: 0 0.4rem;
+    border-radius: 0.25rem;
+    border: 1px solid #dee2e6;
+}

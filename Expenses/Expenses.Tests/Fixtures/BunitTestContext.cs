@@ -7,6 +7,7 @@ using Expenses.Services.Backup;
 using Expenses.Services.Categories;
 using Expenses.Services.Csv;
 using Expenses.Services.Dashboard;
+using Expenses.Services.Insights;
 using Expenses.Services.Json;
 using Expenses.Services.PayPal;
 using Expenses.Services.Rules;
@@ -33,6 +34,7 @@ public abstract class BunitTestContext : TestContext
     protected IDashboardService MockDashboardService { get; }
     protected IDatabaseBackupService MockDatabaseBackupService { get; }
     protected ITransactionGroupService MockTransactionGroupService { get; }
+    protected IInsightsService MockInsightsService { get; }
 
     public const string DefaultUserId = "test-user-guid-123";
 
@@ -54,6 +56,7 @@ public abstract class BunitTestContext : TestContext
         MockDashboardService = Substitute.For<IDashboardService>();
         MockDatabaseBackupService = Substitute.For<IDatabaseBackupService>();
         MockTransactionGroupService = Substitute.For<ITransactionGroupService>();
+        MockInsightsService = Substitute.For<IInsightsService>();
 
         // Pages ask for the user's transaction groups; default to none so existing tests behave as before.
         MockTransactionGroupService.GetTransactionGroupsAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
@@ -73,6 +76,7 @@ public abstract class BunitTestContext : TestContext
         Services.AddSingleton(MockDashboardService);
         Services.AddSingleton(MockDatabaseBackupService);
         Services.AddSingleton(MockTransactionGroupService);
+        Services.AddSingleton(MockInsightsService);
 
         // Suppress JSInterop calls by default
         JSInterop.Mode = JSRuntimeMode.Loose;

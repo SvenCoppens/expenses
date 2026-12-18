@@ -5,7 +5,7 @@ using Expenses.Models.DTOs;
 using Expenses.Models.Entities;
 using Expenses.Models.Enums;
 using Expenses.Services.Categories;
-using Expenses.Services.TransactionGroups;
+using Expenses.Services.Insights;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -15,22 +15,6 @@ public class DashboardService(
     IDbContextFactory<ApplicationDbContext> dbContextFactory,
     ILogger<DashboardService> logger) : IDashboardService
 {
-    private static readonly string[] FallbackPalette =
-    [
-        "#0d6efd",
-        "#198754",
-        "#fd7e14",
-        "#6f42c1",
-        "#20c997",
-        "#0dcaf0",
-        "#d63384",
-        "#dc3545",
-        "#ffc107",
-        "#6610f2"
-    ];
-
-    private const string UncategorizedColor = "#6c757d";
-
     public async Task<Result<DashboardSummaryDto>> GetDashboardSummaryAsync(
         string userId,
         DateOnly? startDate = null,
@@ -81,7 +65,7 @@ public class DashboardService(
 
             // "entries" are what the dashboard counts: transactions, or in the Transaction groups view one
             // synthesized row per group. "counted" are the real transactions behind those entries.
-            var period = await ApplyTransactionGroupsAsync(
+            var period = await SpendingEntryBuilder.BuildAsync(
                 context, userId, inPeriod, startDate, endDate, viewMode, loadCategories: true, cancellationToken);
             var transactions = period.Entries;
             var counted = period.Counted;
@@ -303,7 +287,7 @@ public class DashboardService(
             .ToListAsync(cancellationToken);
 
         // The previous period is grouped the same way, so the comparison compares like with like.
-        var prevPeriod = await ApplyTransactionGroupsAsync(
+        var prevPeriod = await SpendingEntryBuilder.BuildAsync(
             context, userId, prevInPeriod, prevStart, prevEnd, viewMode, loadCategories: false, cancellationToken);
         var prevRows = prevPeriod.Entries;
 
@@ -382,8 +366,8 @@ public class DashboardService(
                 t.CategoryId,
                 CategoryName = t.Category?.Name ?? "Uncategorized",
                 ColorCode = t.CategoryId.HasValue
-                    ? ResolveColor(t.Category?.ColorCode, t.Category?.Name ?? "Category")
-                    : UncategorizedColor
+                    ? CategoryColorResolver.Resolve(t.Category?.ColorCode, t.Category?.Name ?? "Category")
+                    : CategoryColorResolver.UncategorizedColor
             })
             .Select(g =>
             {
@@ -478,11 +462,7 @@ public class DashboardService(
             .ToList();
     }
 
-    /// <summary>Uncategorized spending is discretionary; otherwise the entry's (sub)category decides.</summary>
-    private static SpendingNecessity NecessityOf(Transaction t) =>
-        t.CategoryId.HasValue
-            ? SpendingNecessityResolver.Resolve(t.Category, t.Subcategory)
-            : SpendingNecessityResolver.Default;
+    private static SpendingNecessity NecessityOf(Transaction t) => MonthlySpendingCalculator.NecessityOf(t);
 
     /// <summary>Net essential spend (expenses minus refunds) of the entries; income and transfers count 0.</summary>
     private static decimal EssentialSpend(IEnumerable<Transaction> entries) =>
@@ -502,6 +482,13 @@ public class DashboardService(
             return [];
         }
 
+        // Spending per month comes from the calculator Insights uses, so both pages agree on a month's numbers.
+        var spendingByMonth = MonthlySpendingCalculator.Calculate(transactions)
+            .GroupBy(c => (c.Year, c.Month))
+            .ToDictionary(
+                g => g.Key,
+                g => (Net: g.Sum(c => c.Net), Essential: g.Where(c => c.Necessity == SpendingNecessity.Essential).Sum(c => c.Net)));
+
         return transactions
             .GroupBy(t => new { t.Date.Year, t.Date.Month })
             .OrderBy(g => g.Key.Year)
@@ -509,8 +496,7 @@ public class DashboardService(
             .Select(g =>
             {
                 var income = g.Where(t => t.Type == TransactionType.Income).Sum(t => t.Amount);
-                var expenses = g.Sum(t => t.Type.SpendAmount(t.Amount));
-                var essential = EssentialSpend(g);
+                var (expenses, essential) = spendingByMonth.GetValueOrDefault((g.Key.Year, g.Key.Month));
                 var label = new DateOnly(g.Key.Year, g.Key.Month, 1)
                     .ToString("MMM yyyy", CultureInfo.InvariantCulture);
 
@@ -560,164 +546,6 @@ public class DashboardService(
             .Take(5)
             .ToList();
     }
-
-    private static string ResolveColor(string? configuredColor, string categoryName)
-    {
-        if (!string.IsNullOrWhiteSpace(configuredColor))
-        {
-            return configuredColor.Trim();
-        }
-
-        var hash = 0;
-        foreach (var ch in categoryName)
-        {
-            hash = ((hash * 31) + ch) & 0x7FFFFFFF;
-        }
-
-        return FallbackPalette[hash % FallbackPalette.Length];
-    }
-
-    private sealed record PeriodEntries(
-        List<Transaction> Entries,
-        List<Transaction> Counted,
-        int GroupsBeyondPeriodCount,
-        IReadOnlyDictionary<Guid, int> GroupItemCounts);
-
-    /// <summary>
-    /// Items view: every transaction in the period is an entry. Transaction groups view: a group is in the period
-    /// when its group date is; it then counts with all its members (also those dated outside the period) as one
-    /// synthesized entry on the group date, in its effective category. Members of groups dated outside the period
-    /// don't count. Loads the members of the period's groups with one extra query.
-    /// </summary>
-    private static async Task<PeriodEntries> ApplyTransactionGroupsAsync(
-        ApplicationDbContext context,
-        string userId,
-        List<Transaction> inPeriod,
-        DateOnly? startDate,
-        DateOnly? endDate,
-        DashboardViewMode viewMode,
-        bool loadCategories,
-        CancellationToken cancellationToken)
-    {
-        var groupIds = inPeriod
-            .Where(t => t.TransactionGroupId.HasValue)
-            .Select(t => t.TransactionGroupId!.Value)
-            .Distinct()
-            .ToList();
-
-        if (groupIds.Count == 0)
-        {
-            return new PeriodEntries(inPeriod, inPeriod, 0, new Dictionary<Guid, int>());
-        }
-
-        bool InPeriod(DateOnly date) =>
-            (!startDate.HasValue || date >= startDate.Value) && (!endDate.HasValue || date <= endDate.Value);
-
-        var membersQuery = context.Transactions
-            .AsNoTracking()
-            .Where(t => t.UserId == userId && t.TransactionGroupId.HasValue && groupIds.Contains(t.TransactionGroupId.Value));
-        if (loadCategories)
-        {
-            membersQuery = membersQuery.Include(t => t.Category).Include(t => t.Subcategory);
-        }
-
-        var members = await membersQuery.ToListAsync(cancellationToken);
-        var membersByGroup = members.GroupBy(t => t.TransactionGroupId!.Value).ToDictionary(g => g.Key, g => g.ToList());
-
-        var groupsBeyondPeriod = membersByGroup.Values.Count(m => m.Any(t => !InPeriod(t.Date)));
-
-        if (viewMode == DashboardViewMode.Items)
-        {
-            return new PeriodEntries(inPeriod, inPeriod, groupsBeyondPeriod, new Dictionary<Guid, int>());
-        }
-
-        var groups = await context.TransactionGroups
-            .AsNoTracking()
-            .Where(g => g.UserId == userId && groupIds.Contains(g.Id))
-            .ToListAsync(cancellationToken);
-
-        var entries = inPeriod
-            .Where(t => !t.TransactionGroupId.HasValue || !membersByGroup.ContainsKey(t.TransactionGroupId.Value))
-            .ToList();
-        var counted = new List<Transaction>(entries);
-        var itemCounts = new Dictionary<Guid, int>();
-        var synthesized = new List<(Transaction Entry, Guid? CategoryId, Guid? SubcategoryId)>();
-
-        foreach (var group in groups)
-        {
-            if (!membersByGroup.TryGetValue(group.Id, out var groupMembers))
-            {
-                continue;
-            }
-
-            var calculatorMembers = groupMembers.Select(ToCalculatorMember).ToList();
-            var groupDate = TransactionGroupCalculator.GroupDate(calculatorMembers);
-            if (groupDate is null || !InPeriod(groupDate.Value))
-            {
-                continue;
-            }
-
-            counted.AddRange(groupMembers);
-
-            var net = TransactionGroupCalculator.NetAmount(calculatorMembers);
-            var effective = TransactionGroupCalculator.ResolveCategory(group.CategoryId, group.SubcategoryId, calculatorMembers);
-
-            var entry = new Transaction
-            {
-                Id = group.Id,
-                UserId = userId,
-                Date = groupDate.Value,
-                // A group that got more back than it cost counts as a refund in its category (clamped there).
-                Type = net >= 0m ? TransactionType.Expense : TransactionType.Refund,
-                Amount = Math.Abs(net),
-                Description = group.Name,
-                Notes = group.Notes,
-                CategoryId = effective.CategoryId,
-                SubcategoryId = effective.CategoryId.HasValue ? effective.SubcategoryId : null,
-                TransactionGroupId = group.Id,
-                TransactionGroup = group,
-                CreatedAtUtc = group.CreatedAtUtc
-            };
-
-            itemCounts[group.Id] = groupMembers.Count;
-            synthesized.Add((entry, entry.CategoryId, entry.SubcategoryId));
-            entries.Add(entry);
-        }
-
-        if (loadCategories)
-        {
-            // Effective categories need their name and color for the breakdown: one query for all of them.
-            var categoryIds = synthesized
-                .SelectMany(s => new[] { s.CategoryId, s.SubcategoryId })
-                .Where(id => id.HasValue)
-                .Select(id => id!.Value)
-                .Distinct()
-                .ToList();
-
-            var categories = categoryIds.Count == 0
-                ? new Dictionary<Guid, Category>()
-                : await context.Categories
-                    .AsNoTracking()
-                    .Where(c => c.UserId == userId && categoryIds.Contains(c.Id))
-                    .ToDictionaryAsync(c => c.Id, cancellationToken);
-
-            foreach (var (entry, categoryId, subcategoryId) in synthesized)
-            {
-                entry.Category = categoryId.HasValue ? categories.GetValueOrDefault(categoryId.Value) : null;
-                entry.Subcategory = subcategoryId.HasValue ? categories.GetValueOrDefault(subcategoryId.Value) : null;
-            }
-        }
-
-        var ordered = entries
-            .OrderByDescending(t => t.Date)
-            .ThenByDescending(t => t.CreatedAtUtc)
-            .ToList();
-
-        return new PeriodEntries(ordered, counted, groupsBeyondPeriod, itemCounts);
-    }
-
-    private static TransactionGroupCalculator.Member ToCalculatorMember(Transaction t) =>
-        new(t.Id, t.Date, t.Amount, t.Type, t.CategoryId, t.SubcategoryId, t.CreatedAtUtc);
 
     private static TransactionDto MapToDto(Transaction t, IReadOnlyDictionary<Guid, int> groupItemCounts) => new(
         Id: t.Id,
