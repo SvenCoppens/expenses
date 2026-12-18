@@ -61,9 +61,7 @@ public class PayPalEnrichmentServiceTests : IClassFixture<SqliteTestDbFixture>
                 Name = "Spotify Rule",
                 Priority = 1,
                 IsEnabled = true,
-                MatchField = RuleMatchField.Recipient,
-                MatchType = RuleMatchType.Contains,
-                Pattern = "Spotify",
+                Conditions = TestRules.Include(RuleMatchField.Recipient, RuleMatchType.Contains, "Spotify"),
                 CategoryId = entertainmentCat.Id,
                 SubcategoryId = musicSub.Id
             });
@@ -197,9 +195,7 @@ public class PayPalEnrichmentServiceTests : IClassFixture<SqliteTestDbFixture>
                 Name = "Jan pays back",
                 Priority = 1,
                 IsEnabled = true,
-                MatchField = RuleMatchField.Recipient,
-                MatchType = RuleMatchType.Contains,
-                Pattern = "Jan Peeters",
+                Conditions = TestRules.Include(RuleMatchField.Recipient, RuleMatchType.Contains, "Jan Peeters"),
                 CategoryId = restaurant.Id,
                 MarkAsRefund = true
             });

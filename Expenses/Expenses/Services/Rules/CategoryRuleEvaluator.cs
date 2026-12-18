@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.RegularExpressions;
 using Expenses.Models.DTOs;
+using Expenses.Models.Entities;
 using Expenses.Models.Enums;
 
 namespace Expenses.Services.Rules;
@@ -15,7 +16,8 @@ public static class CategoryRuleEvaluator
     {
         foreach (var rule in rules.Where(r => r.IsEnabled).OrderBy(r => r.Priority))
         {
-            if (IsMatch(rule, candidate))
+            var matchedCondition = FindMatchingCondition(rule, candidate);
+            if (matchedCondition is not null)
             {
                 return new RuleMatchResult(
                     rule.Id,
@@ -25,44 +27,84 @@ public static class CategoryRuleEvaluator
                     rule.CategoryName,
                     rule.SubcategoryId,
                     rule.SubcategoryName,
-                    rule.MarkAsRefund);
+                    rule.MarkAsRefund,
+                    matchedCondition);
             }
         }
 
         return null;
     }
 
-    public static bool IsMatch(CategoryRuleDto rule, RuleMatchCandidate candidate)
+    public static bool IsMatch(CategoryRuleDto rule, RuleMatchCandidate candidate) =>
+        FindMatchingCondition(rule, candidate) is not null;
+
+    /// <summary>
+    /// Returns the first include condition that matches, provided the rule-level filters hold and no exclude
+    /// condition matches; otherwise null.
+    /// </summary>
+    private static RuleCondition? FindMatchingCondition(CategoryRuleDto rule, RuleMatchCandidate candidate)
     {
-        if (!rule.IsEnabled || string.IsNullOrWhiteSpace(rule.Pattern))
+        if (!rule.IsEnabled || rule.Conditions is null || rule.Conditions.Count == 0)
         {
-            return false;
+            return null;
         }
 
         if (rule.TransactionTypeFilter.HasValue && rule.TransactionTypeFilter.Value != candidate.Type)
         {
-            return false;
+            return null;
         }
 
         if (rule.MinAmount.HasValue && candidate.Amount < rule.MinAmount.Value)
         {
-            return false;
+            return null;
         }
 
         if (rule.MaxAmount.HasValue && candidate.Amount > rule.MaxAmount.Value)
         {
+            return null;
+        }
+
+        RuleCondition? matchedInclude = null;
+        foreach (var condition in rule.Conditions)
+        {
+            if (!condition.IsExclude && matchedInclude is null && MatchCondition(condition, candidate))
+            {
+                matchedInclude = condition;
+            }
+        }
+
+        if (matchedInclude is null)
+        {
+            return null;
+        }
+
+        foreach (var condition in rule.Conditions)
+        {
+            if (condition.IsExclude && MatchCondition(condition, candidate))
+            {
+                return null;
+            }
+        }
+
+        return matchedInclude;
+    }
+
+    private static bool MatchCondition(RuleCondition condition, RuleMatchCandidate candidate)
+    {
+        if (string.IsNullOrWhiteSpace(condition.Pattern))
+        {
             return false;
         }
 
-        return rule.MatchField switch
+        return condition.Field switch
         {
-            RuleMatchField.Description => MatchText(candidate.Description, rule.Pattern, rule.MatchType),
-            RuleMatchField.Recipient => MatchText(candidate.Recipient, rule.Pattern, rule.MatchType),
-            RuleMatchField.Notes => MatchText(candidate.Notes, rule.Pattern, rule.MatchType),
+            RuleMatchField.Description => MatchText(candidate.Description, condition.Pattern, condition.MatchType),
+            RuleMatchField.Recipient => MatchText(candidate.Recipient, condition.Pattern, condition.MatchType),
+            RuleMatchField.Notes => MatchText(candidate.Notes, condition.Pattern, condition.MatchType),
             RuleMatchField.AnyText =>
-                MatchText(candidate.Description, rule.Pattern, rule.MatchType) ||
-                MatchText(candidate.Recipient, rule.Pattern, rule.MatchType) ||
-                MatchText(candidate.Notes, rule.Pattern, rule.MatchType),
+                MatchText(candidate.Description, condition.Pattern, condition.MatchType) ||
+                MatchText(candidate.Recipient, condition.Pattern, condition.MatchType) ||
+                MatchText(candidate.Notes, condition.Pattern, condition.MatchType),
             _ => false
         };
     }

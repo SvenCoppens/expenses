@@ -1,3 +1,4 @@
+using Expenses.Models.Entities;
 using Expenses.Models.Enums;
 
 namespace Expenses.Models.DTOs;
@@ -7,9 +8,8 @@ public sealed record CategoryRuleDto(
     string Name,
     int Priority,
     bool IsEnabled,
-    RuleMatchField MatchField,
-    RuleMatchType MatchType,
-    string Pattern,
+    // Include conditions (any must match) and exclude conditions (none may match).
+    IReadOnlyList<RuleCondition> Conditions,
     TransactionType? TransactionTypeFilter,
     decimal? MinAmount,
     decimal? MaxAmount,
@@ -23,9 +23,7 @@ public sealed record CategoryRuleDto(
 
 public sealed record CreateCategoryRuleRequest(
     string Name,
-    RuleMatchField MatchField,
-    RuleMatchType MatchType,
-    string Pattern,
+    IReadOnlyList<RuleCondition> Conditions,
     Guid CategoryId,
     Guid? SubcategoryId = null,
     TransactionType? TransactionTypeFilter = null,
@@ -39,9 +37,7 @@ public sealed record CreateCategoryRuleRequest(
 public sealed record UpdateCategoryRuleRequest(
     Guid Id,
     string Name,
-    RuleMatchField MatchField,
-    RuleMatchType MatchType,
-    string Pattern,
+    IReadOnlyList<RuleCondition> Conditions,
     Guid CategoryId,
     Guid? SubcategoryId = null,
     TransactionType? TransactionTypeFilter = null,
@@ -67,7 +63,9 @@ public sealed record RuleMatchResult(
     string CategoryName,
     Guid? SubcategoryId,
     string? SubcategoryName,
-    bool MarkAsRefund = false
+    bool MarkAsRefund = false,
+    // The include condition that matched (the first one, in the rule's order); null when not reported.
+    RuleCondition? MatchedCondition = null
 )
 {
     /// <summary>

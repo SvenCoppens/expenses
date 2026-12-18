@@ -764,8 +764,8 @@ public sealed class CategoryServiceTests : IClassFixture<SqliteTestDbFixture>
             new Transaction { UserId = userId, Date = new DateOnly(2026, 12, 3), Amount = 40m, Description = "Colruyt", Type = TransactionType.Expense, CategoryId = food.Id, SubcategoryId = groceries.Id },
             new Transaction { UserId = userId, Date = new DateOnly(2026, 12, 4), Amount = 12m, Description = "Food only", Type = TransactionType.Expense, CategoryId = food.Id });
         ctx.CategoryRules.AddRange(
-            new CategoryRule { UserId = userId, Name = "Frituur", Priority = 1, Pattern = "Frituur", CategoryId = food.Id, SubcategoryId = frieten.Id },
-            new CategoryRule { UserId = userId, Name = "Colruyt", Priority = 2, Pattern = "Colruyt", CategoryId = food.Id, SubcategoryId = groceries.Id });
+            new CategoryRule { UserId = userId, Name = "Frituur", Priority = 1, Conditions = TestRules.Include("Frituur"), CategoryId = food.Id, SubcategoryId = frieten.Id },
+            new CategoryRule { UserId = userId, Name = "Colruyt", Priority = 2, Conditions = TestRules.Include("Colruyt"), CategoryId = food.Id, SubcategoryId = groceries.Id });
         await ctx.SaveChangesAsync();
 
         return new MoveSeed(userId, food, frieten, groceries, fastFood);
@@ -886,7 +886,7 @@ public sealed class CategoryServiceTests : IClassFixture<SqliteTestDbFixture>
         var seed = await SeedMoveScenarioAsync();
         await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
         {
-            ctx.CategoryRules.Add(new CategoryRule { UserId = seed.UserId, Name = "Any food", Priority = 3, Pattern = "food", CategoryId = seed.Food.Id });
+            ctx.CategoryRules.Add(new CategoryRule { UserId = seed.UserId, Name = "Any food", Priority = 3, Conditions = TestRules.Include("food"), CategoryId = seed.Food.Id });
             await ctx.SaveChangesAsync();
         }
 

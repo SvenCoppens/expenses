@@ -46,14 +46,14 @@ public class CategoryTransferServiceTests : IClassFixture<SqliteTestDbFixture>
         ctx.CategoryRules.AddRange(
             new CategoryRule
             {
-                UserId = userId, Name = "Colruyt", Priority = 1, MatchField = RuleMatchField.Recipient,
-                MatchType = RuleMatchType.Contains, Pattern = "Colruyt", CategoryId = food.Id, SubcategoryId = groceries.Id,
+                UserId = userId, Name = "Colruyt", Priority = 1,
+                Conditions = TestRules.Include(RuleMatchField.Recipient, RuleMatchType.Contains, "Colruyt"), CategoryId = food.Id, SubcategoryId = groceries.Id,
                 TransactionTypeFilter = TransactionType.Expense, MinAmount = 1.50m, MaxAmount = 500m
             },
             new CategoryRule
             {
-                UserId = userId, Name = "Train", Priority = 2, IsEnabled = false, MatchField = RuleMatchField.Description,
-                MatchType = RuleMatchType.Regex, Pattern = "^NMBS.*", CategoryId = transport.Id
+                UserId = userId, Name = "Train", Priority = 2, IsEnabled = false,
+                Conditions = TestRules.Include(RuleMatchField.Description, RuleMatchType.Regex, "^NMBS.*"), CategoryId = transport.Id
             });
         await ctx.SaveChangesAsync();
     }
@@ -80,7 +80,7 @@ public class CategoryTransferServiceTests : IClassFixture<SqliteTestDbFixture>
         result.Value.FileName.Should().EndWith(".json");
 
         var json = Encoding.UTF8.GetString(result.Value.Content);
-        json.Should().Contain("\"matchField\": \"Recipient\"", "enums are written as readable strings");
+        json.Should().Contain("\"field\": \"Recipient\"", "enums are written as readable strings");
         json.Should().NotContain(userId, "the file must not leak user ids");
 
         var document = JsonSerializer.Deserialize<CategoryTransferDocument>(result.Value.Content, CategoryTransferService.SerializerOptions)!;
@@ -127,7 +127,7 @@ public class CategoryTransferServiceTests : IClassFixture<SqliteTestDbFixture>
         rules[0].SubcategoryId.Should().Be(groceries.Id);
         rules[0].TransactionTypeFilter.Should().Be(TransactionType.Expense);
         rules[0].MaxAmount.Should().Be(500m);
-        rules[1].MatchType.Should().Be(RuleMatchType.Regex);
+        rules[1].Conditions.Should().Equal(new RuleCondition(RuleMatchField.Description, RuleMatchType.Regex, "^NMBS.*"));
         rules[1].IsEnabled.Should().BeFalse();
     }
 
@@ -143,8 +143,8 @@ public class CategoryTransferServiceTests : IClassFixture<SqliteTestDbFixture>
             ctx.Categories.Add(food);
             ctx.CategoryRules.Add(new CategoryRule
             {
-                UserId = sourceUser, Name = "Friend payback", Priority = 1, MatchField = RuleMatchField.Recipient,
-                MatchType = RuleMatchType.Contains, Pattern = "Jan Peeters", CategoryId = food.Id,
+                UserId = sourceUser, Name = "Friend payback", Priority = 1,
+                Conditions = TestRules.Include(RuleMatchField.Recipient, RuleMatchType.Contains, "Jan Peeters"), CategoryId = food.Id,
                 TransactionTypeFilter = TransactionType.Refund
             });
             await ctx.SaveChangesAsync();
@@ -179,8 +179,8 @@ public class CategoryTransferServiceTests : IClassFixture<SqliteTestDbFixture>
             ctx.Categories.Add(food);
             ctx.CategoryRules.Add(new CategoryRule
             {
-                UserId = sourceUser, Name = "Tikkie paybacks", Priority = 1, MatchField = RuleMatchField.Description,
-                MatchType = RuleMatchType.Contains, Pattern = "TIKKIE", CategoryId = food.Id,
+                UserId = sourceUser, Name = "Tikkie paybacks", Priority = 1,
+                Conditions = TestRules.Include("TIKKIE"), CategoryId = food.Id,
                 TransactionTypeFilter = TransactionType.Income, MarkAsRefund = true
             });
             await ctx.SaveChangesAsync();
@@ -299,7 +299,7 @@ public class CategoryTransferServiceTests : IClassFixture<SqliteTestDbFixture>
 
         var json = """
             {
-              "formatVersion": 1,
+              "formatVersion": 2,
               "exportedAtUtc": "2026-12-18T00:00:00Z",
               "categories": [ { "name": "Housing", "displayOrder": 1, "subcategories": [], "necessity": "Essential" } ],
               "rules": []
@@ -332,8 +332,8 @@ public class CategoryTransferServiceTests : IClassFixture<SqliteTestDbFixture>
             ctx.Categories.AddRange(existingFood, existingGroceries);
             ctx.CategoryRules.Add(new CategoryRule
             {
-                UserId = targetUser, Name = "My own Colruyt rule", Priority = 1, MatchField = RuleMatchField.Recipient,
-                MatchType = RuleMatchType.Contains, Pattern = "colruyt", CategoryId = existingFood.Id, SubcategoryId = existingGroceries.Id,
+                UserId = targetUser, Name = "My own Colruyt rule", Priority = 1,
+                Conditions = TestRules.Include(RuleMatchField.Recipient, RuleMatchType.Contains, "colruyt"), CategoryId = existingFood.Id, SubcategoryId = existingGroceries.Id,
                 TransactionTypeFilter = TransactionType.Expense, MinAmount = 1.5m, MaxAmount = 500.00m
             });
             await ctx.SaveChangesAsync();
@@ -388,11 +388,12 @@ public class CategoryTransferServiceTests : IClassFixture<SqliteTestDbFixture>
         var userId = await CreateUserAsync("unknown-cat");
         const string json = """
             {
-              "formatVersion": 1,
+              "formatVersion": 2,
               "exportedAtUtc": "2026-12-18T10:00:00Z",
               "categories": [ { "name": "Food", "displayOrder": 1, "subcategories": [] } ],
-              "rules": [ { "name": "Bus", "isEnabled": true, "matchField": "Description", "matchType": "Contains",
-                           "pattern": "De Lijn", "categoryName": "Transport" } ]
+              "rules": [ { "name": "Bus", "isEnabled": true,
+                           "conditions": [ { "field": "Description", "matchType": "Contains", "pattern": "De Lijn" } ],
+                           "categoryName": "Transport" } ]
             }
             """;
 
@@ -420,9 +421,10 @@ public class CategoryTransferServiceTests : IClassFixture<SqliteTestDbFixture>
         }
 
         const string json = """
-            { "formatVersion": 1, "categories": [],
-              "rules": [ { "name": "Bus", "isEnabled": true, "matchField": "Description", "matchType": "Contains",
-                           "pattern": "De Lijn", "categoryName": "transport" } ] }
+            { "formatVersion": 2, "categories": [],
+              "rules": [ { "name": "Bus", "isEnabled": true,
+                           "conditions": [ { "field": "Description", "matchType": "Contains", "pattern": "De Lijn" } ],
+                           "categoryName": "transport" } ] }
             """;
 
         // Act
@@ -437,11 +439,14 @@ public class CategoryTransferServiceTests : IClassFixture<SqliteTestDbFixture>
     [InlineData("not json at all", "INVALID_JSON")]
     [InlineData("""{ "categories": [] }""", "INVALID_FORMAT")]
     [InlineData("""{ "formatVersion": 99, "categories": [] }""", "UNSUPPORTED_VERSION")]
-    [InlineData("""{ "formatVersion": 1, "categories": [ { "name": "  " } ] }""", "INVALID_CATEGORY")]
-    [InlineData("""{ "formatVersion": 1, "rules": [ { "pattern": "(", "matchType": "Regex", "matchField": "Description", "categoryName": "X" } ] }""", "INVALID_REGEX")]
-    [InlineData("""{ "formatVersion": 1, "rules": [ { "pattern": "x", "matchType": "Fuzzy", "matchField": "Description", "categoryName": "X" } ] }""", "INVALID_JSON")]
-    [InlineData("""{ "formatVersion": 1, "rules": [ { "pattern": "x", "matchType": 42, "matchField": "Description", "categoryName": "X" } ] }""", "INVALID_RULE")]
-    [InlineData("""{ "formatVersion": 1, "rules": [ { "pattern": "x", "minAmount": 10, "maxAmount": 5, "categoryName": "X" } ] }""", "INVALID_AMOUNT_RANGE")]
+    [InlineData("""{ "formatVersion": 1, "categories": [] }""", "UNSUPPORTED_VERSION")] // old single-pattern format
+    [InlineData("""{ "formatVersion": 2, "categories": [ { "name": "  " } ] }""", "INVALID_CATEGORY")]
+    [InlineData("""{ "formatVersion": 2, "rules": [ { "conditions": [ { "pattern": "(", "matchType": "Regex", "field": "Description" } ], "categoryName": "X" } ] }""", "INVALID_REGEX")]
+    [InlineData("""{ "formatVersion": 2, "rules": [ { "conditions": [ { "pattern": "x", "matchType": "Fuzzy", "field": "Description" } ], "categoryName": "X" } ] }""", "INVALID_JSON")]
+    [InlineData("""{ "formatVersion": 2, "rules": [ { "conditions": [ { "pattern": "x", "matchType": 42, "field": "Description" } ], "categoryName": "X" } ] }""", "INVALID_CONDITION")]
+    [InlineData("""{ "formatVersion": 2, "rules": [ { "categoryName": "X" } ] }""", "NO_INCLUDE_CONDITION")]
+    [InlineData("""{ "formatVersion": 2, "rules": [ { "conditions": [ { "pattern": "x", "isExclude": true } ], "categoryName": "X" } ] }""", "NO_INCLUDE_CONDITION")]
+    [InlineData("""{ "formatVersion": 2, "rules": [ { "conditions": [ { "pattern": "x" } ], "minAmount": 10, "maxAmount": 5, "categoryName": "X" } ] }""", "INVALID_AMOUNT_RANGE")]
     public async Task ImportAsync_InvalidDocument_ReturnsFailure(string json, string expectedCode)
     {
         // Arrange
@@ -453,6 +458,109 @@ public class CategoryTransferServiceTests : IClassFixture<SqliteTestDbFixture>
         // Assert
         result.IsSuccess.Should().BeFalse();
         result.ErrorCode.Should().Be(expectedCode);
+    }
+
+    [Fact]
+    public async Task ExportThenImport_IncludeAndExcludeConditions_RoundTripInOrder()
+    {
+        // Arrange
+        var sourceUser = await CreateUserAsync("conditions-source");
+        var targetUser = await CreateUserAsync("conditions-target");
+        var food = new Category { UserId = sourceUser, Name = "Food", DisplayOrder = 1 };
+        List<RuleCondition> conditions =
+        [
+            new(RuleMatchField.Description, RuleMatchType.Contains, "Bcmc"),
+            new(RuleMatchField.Recipient, RuleMatchType.Regex, "^Bancontact"),
+            new(RuleMatchField.Notes, RuleMatchType.Contains, "terugbetaling", IsExclude: true)
+        ];
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.Categories.Add(food);
+            ctx.CategoryRules.Add(new CategoryRule { UserId = sourceUser, Name = "Kreme", Priority = 1, Conditions = conditions, CategoryId = food.Id });
+            await ctx.SaveChangesAsync();
+        }
+
+        var service = CreateService();
+
+        // Act
+        var export = await service.ExportAsync(sourceUser);
+        var import = await service.ImportAsync(targetUser, ToStream(export.Value!.Content));
+
+        // Assert
+        Encoding.UTF8.GetString(export.Value.Content).Should().Contain("\"isExclude\": true");
+        import.IsSuccess.Should().BeTrue(import.ErrorMessage);
+        await using var verifyCtx = await _fixture.Factory.CreateDbContextAsync();
+        var rule = await verifyCtx.CategoryRules.AsNoTracking().SingleAsync(r => r.UserId == targetUser);
+        rule.Conditions.Should().Equal(conditions);
+    }
+
+    [Fact]
+    public async Task ImportAsync_SameConditionsInAnotherOrder_IsSkippedAsDuplicate()
+    {
+        // Arrange: the target has Bcmc + Bancontact; the file has Bancontact + Bcmc (other case and spacing)
+        var userId = await CreateUserAsync("conditions-order");
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            var food = new Category { UserId = userId, Name = "Food", DisplayOrder = 1 };
+            ctx.Categories.Add(food);
+            ctx.CategoryRules.Add(new CategoryRule
+            {
+                UserId = userId, Name = "Kreme", Priority = 1, CategoryId = food.Id,
+                Conditions =
+                [
+                    new(RuleMatchField.Description, RuleMatchType.Contains, "Bcmc"),
+                    new(RuleMatchField.Description, RuleMatchType.Contains, "Bancontact Kreme")
+                ]
+            });
+            await ctx.SaveChangesAsync();
+        }
+
+        const string json = """
+            { "formatVersion": 2, "categories": [],
+              "rules": [ { "name": "Kreme again", "isEnabled": true, "categoryName": "Food",
+                           "conditions": [ { "field": "Description", "matchType": "Contains", "pattern": "BANCONTACT   kreme" },
+                                           { "field": "Description", "matchType": "Contains", "pattern": "bcmc" } ] } ] }
+            """;
+
+        // Act
+        var result = await CreateService().ImportAsync(userId, ToStream(json));
+
+        // Assert
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        result.Value!.RulesCreated.Should().Be(0);
+        result.Value.RulesSkipped.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ImportAsync_SamePatternAsExcludeInsteadOfInclude_IsNotADuplicate()
+    {
+        // Arrange
+        var userId = await CreateUserAsync("conditions-exclude-differs");
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            var food = new Category { UserId = userId, Name = "Food", DisplayOrder = 1 };
+            ctx.Categories.Add(food);
+            ctx.CategoryRules.Add(new CategoryRule
+            {
+                UserId = userId, Name = "Kreme", Priority = 1, CategoryId = food.Id,
+                Conditions = [new(RuleMatchField.Description, RuleMatchType.Contains, "Bcmc"), new(RuleMatchField.Notes, RuleMatchType.Contains, "refund")]
+            });
+            await ctx.SaveChangesAsync();
+        }
+
+        const string json = """
+            { "formatVersion": 2, "categories": [],
+              "rules": [ { "name": "Kreme", "isEnabled": true, "categoryName": "Food",
+                           "conditions": [ { "field": "Description", "matchType": "Contains", "pattern": "Bcmc" },
+                                           { "field": "Notes", "matchType": "Contains", "pattern": "refund", "isExclude": true } ] } ] }
+            """;
+
+        // Act
+        var result = await CreateService().ImportAsync(userId, ToStream(json));
+
+        // Assert
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        result.Value!.RulesCreated.Should().Be(1);
     }
 
     [Fact]

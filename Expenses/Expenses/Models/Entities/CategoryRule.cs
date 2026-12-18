@@ -9,9 +9,10 @@ public class CategoryRule
     public string Name { get; set; } = string.Empty;
     public int Priority { get; set; }
     public bool IsEnabled { get; set; } = true;
-    public RuleMatchField MatchField { get; set; } = RuleMatchField.Description;
-    public RuleMatchType MatchType { get; set; } = RuleMatchType.Contains;
-    public string Pattern { get; set; } = string.Empty;
+    /// <summary>
+    /// Include conditions (any of them must match) and exclude conditions (none of them may match).
+    /// </summary>
+    public List<RuleCondition> Conditions { get; set; } = [];
     public TransactionType? TransactionTypeFilter { get; set; }
     public decimal? MinAmount { get; set; }
     public decimal? MaxAmount { get; set; }

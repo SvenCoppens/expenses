@@ -1,3 +1,4 @@
+using Expenses.Models.Entities;
 using Expenses.Models.Enums;
 
 namespace Expenses.Models.DTOs;
@@ -36,9 +37,8 @@ public sealed record SubcategoryTransferItem(
 public sealed record CategoryRuleTransferItem(
     string Name,
     bool IsEnabled,
-    RuleMatchField MatchField,
-    RuleMatchType MatchType,
-    string Pattern,
+    // Include conditions (any must match) and exclude conditions (none may match). Format version 2 and up.
+    IReadOnlyList<RuleCondition> Conditions,
     TransactionType? TransactionTypeFilter,
     decimal? MinAmount,
     decimal? MaxAmount,

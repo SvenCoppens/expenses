@@ -3,6 +3,7 @@ using Expenses.Data;
 using Expenses.Models.Entities;
 using Expenses.Models.Enums;
 using Expenses.Services.Backup;
+using Expenses.Tests.Fixtures;
 using FluentAssertions;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -123,8 +124,8 @@ public sealed class DatabaseBackupServiceTests : IDisposable
                 });
             ctx.CategoryRules.Add(new CategoryRule
             {
-                UserId = "u1", Name = "Tikkie", Priority = 1, IsEnabled = true, MatchField = RuleMatchField.Description,
-                MatchType = RuleMatchType.Contains, Pattern = "TIKKIE", CategoryId = food.Id, MarkAsRefund = true
+                UserId = "u1", Name = "Tikkie", Priority = 1, IsEnabled = true,
+                Conditions = TestRules.Include("TIKKIE"), CategoryId = food.Id, MarkAsRefund = true
             });
             await ctx.SaveChangesAsync();
         }

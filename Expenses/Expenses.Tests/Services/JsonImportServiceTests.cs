@@ -239,9 +239,7 @@ public class JsonImportServiceTests : IClassFixture<SqliteTestDbFixture>
                     Name = "Colruyt Rule",
                     Priority = 1,
                     IsEnabled = true,
-                    MatchField = RuleMatchField.Description,
-                    MatchType = RuleMatchType.Contains,
-                    Pattern = "COLRUYT",
+                    Conditions = TestRules.Include(RuleMatchField.Description, RuleMatchType.Contains, "COLRUYT"),
                     CategoryId = foodCat.Id,
                     SubcategoryId = groceriesSub.Id
                 },
@@ -251,9 +249,7 @@ public class JsonImportServiceTests : IClassFixture<SqliteTestDbFixture>
                     Name = "Spotify Recipient Rule",
                     Priority = 2,
                     IsEnabled = true,
-                    MatchField = RuleMatchField.Recipient,
-                    MatchType = RuleMatchType.Equals,
-                    Pattern = "Spotify AB",
+                    Conditions = TestRules.Include(RuleMatchField.Recipient, RuleMatchType.Equals, "Spotify AB"),
                     CategoryId = entertainmentCat.Id
                 });
             await ctx.SaveChangesAsync();
@@ -304,9 +300,7 @@ public class JsonImportServiceTests : IClassFixture<SqliteTestDbFixture>
                 Name = "Tikkie paybacks",
                 Priority = 1,
                 IsEnabled = true,
-                MatchField = RuleMatchField.Description,
-                MatchType = RuleMatchType.Contains,
-                Pattern = "TIKKIE",
+                Conditions = TestRules.Include("TIKKIE"),
                 CategoryId = food.Id,
                 MarkAsRefund = true
             });

@@ -133,6 +133,10 @@ namespace Expenses.Migrations
                     b.Property<Guid>("CategoryId")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Conditions")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("TEXT");
 
@@ -140,12 +144,6 @@ namespace Expenses.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<bool>("MarkAsRefund")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<int>("MatchField")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<int>("MatchType")
                         .HasColumnType("INTEGER");
 
                     b.Property<decimal?>("MaxAmount")
@@ -159,11 +157,6 @@ namespace Expenses.Migrations
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(150)
-                        .HasColumnType("TEXT");
-
-                    b.Property<string>("Pattern")
-                        .IsRequired()
-                        .HasMaxLength(500)
                         .HasColumnType("TEXT");
 
                     b.Property<int>("Priority")

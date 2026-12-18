@@ -13,6 +13,10 @@ public class CategoryRuleService(
     IDbContextFactory<ApplicationDbContext> dbContextFactory,
     ILogger<CategoryRuleService> logger) : ICategoryRuleService
 {
+    public const int MaxConditions = 20;
+    public const int MaxPatternLength = 500;
+    private const int MaxRuleNameLength = 150;
+
     public async Task<Result<IReadOnlyList<CategoryRuleDto>>> GetRulesAsync(
         string userId,
         CancellationToken cancellationToken = default)
@@ -36,9 +40,7 @@ public class CategoryRuleService(
                     r.Name,
                     r.Priority,
                     r.IsEnabled,
-                    r.MatchField,
-                    r.MatchType,
-                    r.Pattern,
+                    r.Conditions,
                     r.TransactionTypeFilter,
                     r.MinAmount,
                     r.MaxAmount,
@@ -70,8 +72,7 @@ public class CategoryRuleService(
 
         var validationError = ValidateRuleInput(
             request.Name,
-            request.Pattern,
-            request.MatchType,
+            request.Conditions,
             request.MinAmount,
             request.MaxAmount,
             request.MarkAsRefund,
@@ -91,6 +92,8 @@ public class CategoryRuleService(
             {
                 return Result<CategoryRuleDto>.Failure(categoryValidation.ErrorMessage!, categoryValidation.ErrorCode!);
             }
+
+            var conditions = NormalizeConditions(request.Conditions);
 
             var existingCount = await context.CategoryRules
                 .Where(r => r.UserId == userId)
@@ -112,19 +115,13 @@ public class CategoryRuleService(
                 }
             }
 
-            var trimmedName = string.IsNullOrWhiteSpace(request.Name)
-                ? request.Pattern.Trim()
-                : request.Name.Trim();
-
             var entity = new CategoryRule
             {
                 UserId = userId,
-                Name = trimmedName.Length > 150 ? trimmedName[..150] : trimmedName,
+                Name = BuildRuleName(request.Name, conditions),
                 Priority = targetPriority,
                 IsEnabled = request.IsEnabled,
-                MatchField = request.MatchField,
-                MatchType = request.MatchType,
-                Pattern = request.Pattern.Trim(),
+                Conditions = conditions,
                 TransactionTypeFilter = request.TransactionTypeFilter,
                 MinAmount = request.MinAmount,
                 MaxAmount = request.MaxAmount,
@@ -144,9 +141,7 @@ public class CategoryRuleService(
                 entity.Name,
                 entity.Priority,
                 entity.IsEnabled,
-                entity.MatchField,
-                entity.MatchType,
-                entity.Pattern,
+                entity.Conditions,
                 entity.TransactionTypeFilter,
                 entity.MinAmount,
                 entity.MaxAmount,
@@ -175,8 +170,7 @@ public class CategoryRuleService(
 
         var validationError = ValidateRuleInput(
             request.Name,
-            request.Pattern,
-            request.MatchType,
+            request.Conditions,
             request.MinAmount,
             request.MaxAmount,
             request.MarkAsRefund,
@@ -205,14 +199,10 @@ public class CategoryRuleService(
                 return Result<CategoryRuleDto>.Failure(categoryValidation.ErrorMessage!, categoryValidation.ErrorCode!);
             }
 
-            var trimmedName = string.IsNullOrWhiteSpace(request.Name)
-                ? request.Pattern.Trim()
-                : request.Name.Trim();
+            var conditions = NormalizeConditions(request.Conditions);
 
-            entity.Name = trimmedName.Length > 150 ? trimmedName[..150] : trimmedName;
-            entity.MatchField = request.MatchField;
-            entity.MatchType = request.MatchType;
-            entity.Pattern = request.Pattern.Trim();
+            entity.Name = BuildRuleName(request.Name, conditions);
+            entity.Conditions = conditions;
             entity.TransactionTypeFilter = request.TransactionTypeFilter;
             entity.MinAmount = request.MinAmount;
             entity.MaxAmount = request.MaxAmount;
@@ -230,9 +220,7 @@ public class CategoryRuleService(
                 entity.Name,
                 entity.Priority,
                 entity.IsEnabled,
-                entity.MatchField,
-                entity.MatchType,
-                entity.Pattern,
+                entity.Conditions,
                 entity.TransactionTypeFilter,
                 entity.MinAmount,
                 entity.MaxAmount,
@@ -400,9 +388,7 @@ public class CategoryRuleService(
                     r.Name,
                     r.Priority,
                     r.IsEnabled,
-                    r.MatchField,
-                    r.MatchType,
-                    r.Pattern,
+                    r.Conditions,
                     r.TransactionTypeFilter,
                     r.MinAmount,
                     r.MaxAmount,
@@ -455,8 +441,7 @@ public class CategoryRuleService(
 
     internal static (string Message, string Code)? ValidateRuleInput(
         string name,
-        string pattern,
-        RuleMatchType matchType,
+        IReadOnlyList<RuleCondition>? conditions,
         decimal? minAmount,
         decimal? maxAmount,
         bool markAsRefund = false,
@@ -468,31 +453,33 @@ public class CategoryRuleService(
             return ("A rule that marks payments as refund can only filter on Income (or any type).", "INVALID_REFUND_RULE");
         }
 
-        if (string.IsNullOrWhiteSpace(pattern))
+        if (conditions is null || conditions.Count == 0)
         {
-            return ("Match pattern is required.", "INVALID_PATTERN");
+            return ("A rule needs at least one include condition.", "NO_INCLUDE_CONDITION");
         }
 
-        if (pattern.Trim().Length > 500)
+        if (conditions.Count > MaxConditions)
         {
-            return ("Match pattern cannot exceed 500 characters.", "PATTERN_TOO_LONG");
+            return ($"A rule can have at most {MaxConditions} conditions.", "TOO_MANY_CONDITIONS");
+        }
+
+        for (var i = 0; i < conditions.Count; i++)
+        {
+            var conditionError = ValidateCondition(conditions[i], i + 1);
+            if (conditionError is not null)
+            {
+                return conditionError;
+            }
+        }
+
+        if (conditions.All(c => c.IsExclude))
+        {
+            return ("A rule needs at least one include condition.", "NO_INCLUDE_CONDITION");
         }
 
         if (!string.IsNullOrWhiteSpace(name) && name.Trim().Length > 150)
         {
             return ("Rule name cannot exceed 150 characters.", "NAME_TOO_LONG");
-        }
-
-        if (matchType == RuleMatchType.Regex)
-        {
-            try
-            {
-                _ = new Regex(pattern.Trim(), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-            }
-            catch (ArgumentException ex)
-            {
-                return ($"Invalid regular expression: {ex.Message}", "INVALID_REGEX");
-            }
         }
 
         if (minAmount.HasValue && minAmount.Value < 0)
@@ -511,6 +498,61 @@ public class CategoryRuleService(
         }
 
         return null;
+    }
+
+    private static (string Message, string Code)? ValidateCondition(RuleCondition? condition, int position)
+    {
+        if (condition is null)
+        {
+            return ($"Condition {position} is empty.", "INVALID_CONDITION");
+        }
+
+        if (!Enum.IsDefined(condition.Field) || !Enum.IsDefined(condition.MatchType))
+        {
+            return ($"Condition {position} has an unknown field or match type.", "INVALID_CONDITION");
+        }
+
+        if (string.IsNullOrWhiteSpace(condition.Pattern))
+        {
+            return ($"Condition {position}: the pattern is required.", "INVALID_PATTERN");
+        }
+
+        if (condition.Pattern.Trim().Length > MaxPatternLength)
+        {
+            return ($"Condition {position}: the pattern cannot exceed {MaxPatternLength} characters.", "PATTERN_TOO_LONG");
+        }
+
+        if (condition.MatchType == RuleMatchType.Regex)
+        {
+            try
+            {
+                _ = new Regex(condition.Pattern.Trim(), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+            }
+            catch (ArgumentException ex)
+            {
+                return ($"Condition {position}: invalid regular expression: {ex.Message}", "INVALID_REGEX");
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Trims every pattern. Call only after <see cref="ValidateRuleInput"/> succeeded.
+    /// </summary>
+    internal static List<RuleCondition> NormalizeConditions(IReadOnlyList<RuleCondition> conditions) =>
+        conditions.Select(c => c with { Pattern = c.Pattern.Trim() }).ToList();
+
+    /// <summary>
+    /// The trimmed name, or the first include pattern when the name is blank; at most 150 characters.
+    /// </summary>
+    internal static string BuildRuleName(string? name, IReadOnlyList<RuleCondition> conditions)
+    {
+        var trimmedName = string.IsNullOrWhiteSpace(name)
+            ? conditions.FirstOrDefault(c => !c.IsExclude)?.Pattern.Trim() ?? string.Empty
+            : name.Trim();
+
+        return trimmedName.Length > MaxRuleNameLength ? trimmedName[..MaxRuleNameLength] : trimmedName;
     }
 
     private static async Task<Result<(string CategoryName, string? SubcategoryName)?>> ValidateCategoriesAsync(

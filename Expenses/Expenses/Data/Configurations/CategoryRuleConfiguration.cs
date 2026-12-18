@@ -1,11 +1,24 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Expenses.Models.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace Expenses.Data.Configurations;
 
 public class CategoryRuleConfiguration : IEntityTypeConfiguration<CategoryRule>
 {
+    /// <summary>
+    /// JSON shape of the Conditions column: camelCase properties, enums by name, e.g.
+    /// <c>[{"field":"Description","matchType":"Contains","pattern":"Bcmc","isExclude":false}]</c>.
+    /// The migration that introduced the column writes this same shape.
+    /// </summary>
+    internal static readonly JsonSerializerOptions ConditionsJsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter() }
+    };
+
     public void Configure(EntityTypeBuilder<CategoryRule> builder)
     {
         builder.ToTable("CategoryRules");
@@ -19,9 +32,16 @@ public class CategoryRuleConfiguration : IEntityTypeConfiguration<CategoryRule>
             .IsRequired()
             .HasMaxLength(150);
 
-        builder.Property(r => r.Pattern)
+        // Conditions are stored as one JSON array: nothing queries single conditions in SQL.
+        builder.Property(r => r.Conditions)
             .IsRequired()
-            .HasMaxLength(500);
+            .HasConversion(
+                conditions => JsonSerializer.Serialize(conditions, ConditionsJsonOptions),
+                json => JsonSerializer.Deserialize<List<RuleCondition>>(json, ConditionsJsonOptions) ?? new List<RuleCondition>(),
+                new ValueComparer<List<RuleCondition>>(
+                    (a, b) => a!.SequenceEqual(b!),
+                    conditions => conditions.Aggregate(0, (hash, c) => HashCode.Combine(hash, c.GetHashCode())),
+                    conditions => conditions.ToList()));
 
         builder.Property(r => r.MinAmount)
             .HasPrecision(18, 2);

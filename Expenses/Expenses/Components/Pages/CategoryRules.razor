@@ -7,6 +7,7 @@
 @using Microsoft.AspNetCore.Authorization
 @using Microsoft.AspNetCore.Components.Authorization
 @using Expenses.Models.DTOs
+@using Expenses.Models.Entities
 @using Expenses.Models.Enums
 @using Expenses.Services.Categories
 @using Expenses.Services.Rules
@@ -129,10 +130,16 @@ else
                                 </div>
                             </td>
                             <td class="fw-semibold">@rule.Name</td>
-                            <td>
-                                <span class="badge bg-light text-dark border">@FormatMatchField(rule.MatchField)</span>
-                                <span class="text-muted small mx-1">@FormatMatchType(rule.MatchType)</span>
-                                <code>@rule.Pattern</code>
+                            <td data-testid="rule-conditions">
+                                @RenderConditionGroups(GroupConditions(rule.Conditions, exclude: false))
+                                @{ var excludeGroups = GroupConditions(rule.Conditions, exclude: true); }
+                                @if (excludeGroups.Count > 0)
+                                {
+                                    <div class="small mt-1" data-testid="rule-exclude-conditions">
+                                        <span class="text-danger fw-semibold me-1">except</span>
+                                        @RenderConditionGroups(excludeGroups)
+                                    </div>
+                                }
                                 @if (rule.TransactionTypeFilter.HasValue)
                                 {
                                     <span class="badge bg-info-subtle text-info-emphasis border ms-1">@rule.TransactionTypeFilter.Value</span>
@@ -221,6 +228,12 @@ else
                             Matched rule <strong>#@_testMatchResult.Priority (@_testMatchResult.RuleName)</strong>
                             → Category: <strong>@_testMatchResult.CategoryName</strong>@(string.IsNullOrWhiteSpace(_testMatchResult.SubcategoryName) ? "" : $" / {_testMatchResult.SubcategoryName}")
                             · Type: <strong data-testid="rule-test-resulting-type">@_testMatchResult.ResolveType(_testType)</strong>
+                            @if (_testMatchResult.MatchedCondition is { } matched)
+                            {
+                                <div class="mt-1" data-testid="rule-test-matched-condition">
+                                    @($"Matched on: {FormatMatchField(matched.Field)} {FormatMatchType(matched.MatchType)} ")<code>@matched.Pattern</code>
+                                </div>
+                            }
                         </div>
                     }
                     else
@@ -262,27 +275,58 @@ else
                             </div>
                         </div>
 
-                        <div class="col-md-4">
-                            <label class="form-label fw-semibold">Match Field</label>
-                            <select class="form-select" @bind="_formMatchField">
-                                <option value="@RuleMatchField.Description">Description</option>
-                                <option value="@RuleMatchField.Recipient">Recipient</option>
-                                <option value="@RuleMatchField.Notes">Notes / Comment</option>
-                                <option value="@RuleMatchField.AnyText">Any Text (Description, Recipient, Notes)</option>
-                            </select>
-                        </div>
-                        <div class="col-md-3">
-                            <label class="form-label fw-semibold">Condition</label>
-                            <select class="form-select" @bind="_formMatchType">
-                                <option value="@RuleMatchType.Contains">Contains</option>
-                                <option value="@RuleMatchType.StartsWith">Starts With</option>
-                                <option value="@RuleMatchType.Equals">Equals</option>
-                                <option value="@RuleMatchType.Regex">Regex</option>
-                            </select>
-                        </div>
-                        <div class="col-md-5">
-                            <label class="form-label fw-semibold">Pattern</label>
-                            <input type="text" class="form-control" @bind="_formPattern" placeholder="e.g. COLRUYT" />
+                        <div class="col-12">
+                            <label class="form-label fw-semibold mb-1">Conditions</label>
+                            <div class="form-text mt-0 mb-2">
+                                The rule matches when <strong>any</strong> "Include" condition matches and <strong>no</strong> "Exclude" condition matches.
+                            </div>
+                            @for (var i = 0; i < _formConditions.Count; i++)
+                            {
+                                var row = _formConditions[i];
+                                <div class="row g-2 mb-2 align-items-center" data-testid="rule-condition-row" @key="row">
+                                    <div class="col-md-2">
+                                        <select class="form-select form-select-sm" aria-label="Include or exclude" data-testid="rule-condition-kind"
+                                                value="@(row.IsExclude ? "exclude" : "include")"
+                                                @onchange="@(e => row.IsExclude = e.Value?.ToString() == "exclude")">
+                                            <option value="include">Include</option>
+                                            <option value="exclude">Exclude</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-md-3">
+                                        <select class="form-select form-select-sm" aria-label="Field" @bind="row.Field">
+                                            <option value="@RuleMatchField.Description">Description</option>
+                                            <option value="@RuleMatchField.Recipient">Recipient</option>
+                                            <option value="@RuleMatchField.Notes">Notes / Comment</option>
+                                            <option value="@RuleMatchField.AnyText">Any Text</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-md-2">
+                                        <select class="form-select form-select-sm" aria-label="Match type" @bind="row.MatchType">
+                                            <option value="@RuleMatchType.Contains">Contains</option>
+                                            <option value="@RuleMatchType.StartsWith">Starts With</option>
+                                            <option value="@RuleMatchType.Equals">Equals</option>
+                                            <option value="@RuleMatchType.Regex">Regex</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-md-4">
+                                        <input type="text" class="form-control form-control-sm" aria-label="Pattern" data-testid="rule-condition-pattern"
+                                               @bind="row.Pattern" placeholder="e.g. COLRUYT" />
+                                    </div>
+                                    <div class="col-md-1 d-grid">
+                                        <button type="button" class="btn btn-sm btn-outline-danger" title="Remove condition"
+                                                data-testid="rule-condition-remove"
+                                                disabled="@(_formConditions.Count == 1)"
+                                                @onclick="() => _formConditions.Remove(row)">
+                                            ✕
+                                        </button>
+                                    </div>
+                                </div>
+                            }
+                            <button type="button" class="btn btn-sm btn-outline-secondary" data-testid="rule-condition-add"
+                                    disabled="@(_formConditions.Count >= MaxConditions)"
+                                    @onclick="AddConditionRow">
+                                + Add condition
+                            </button>
                         </div>
 
                         <div class="col-md-6">
@@ -372,9 +416,7 @@ else
     private Guid? _editingRuleId;
     private string? _modalError;
     private string _formName = string.Empty;
-    private RuleMatchField _formMatchField = RuleMatchField.Description;
-    private RuleMatchType _formMatchType = RuleMatchType.Contains;
-    private string _formPattern = string.Empty;
+    private List<ConditionRow> _formConditions = [new()];
     private Guid _formCategoryId;
     private string? _formSubcategoryId;
     private string? _formTypeFilter;
@@ -460,9 +502,7 @@ else
         _editingRuleId = null;
         _modalError = null;
         _formName = string.Empty;
-        _formMatchField = RuleMatchField.Description;
-        _formMatchType = RuleMatchType.Contains;
-        _formPattern = string.Empty;
+        _formConditions = [new()];
         _formCategoryId = _categories.FirstOrDefault()?.Id ?? Guid.Empty;
         _formSubcategoryId = null;
         _formTypeFilter = null;
@@ -478,9 +518,11 @@ else
         _editingRuleId = rule.Id;
         _modalError = null;
         _formName = rule.Name;
-        _formMatchField = rule.MatchField;
-        _formMatchType = rule.MatchType;
-        _formPattern = rule.Pattern;
+        _formConditions = rule.Conditions.Select(ConditionRow.From).ToList();
+        if (_formConditions.Count == 0)
+        {
+            _formConditions.Add(new ConditionRow());
+        }
         _formCategoryId = rule.CategoryId;
         _formSubcategoryId = rule.SubcategoryId?.ToString();
         _formTypeFilter = rule.TransactionTypeFilter?.ToString();
@@ -517,11 +559,19 @@ else
 
         _modalError = null;
         _statusMessage = null;
-        if (string.IsNullOrWhiteSpace(_formPattern))
+        if (_formConditions.Any(c => string.IsNullOrWhiteSpace(c.Pattern)))
         {
-            _modalError = "Pattern is required.";
+            _modalError = "Every condition needs a pattern. Remove the empty ones.";
             return;
         }
+
+        if (_formConditions.All(c => c.IsExclude))
+        {
+            _modalError = "Add at least one Include condition: a rule with only Exclude conditions never matches.";
+            return;
+        }
+
+        var conditions = _formConditions.Select(c => c.ToCondition()).ToList();
 
         if (_formCategoryId == Guid.Empty)
         {
@@ -540,9 +590,7 @@ else
                 var result = await CategoryRuleService.UpdateRuleAsync(_userId, new UpdateCategoryRuleRequest(
                     _editingRuleId.Value,
                     _formName,
-                    _formMatchField,
-                    _formMatchType,
-                    _formPattern,
+                    conditions,
                     _formCategoryId,
                     subId,
                     typeFilter,
@@ -561,9 +609,7 @@ else
             {
                 var result = await CategoryRuleService.CreateRuleAsync(_userId, new CreateCategoryRuleRequest(
                     _formName,
-                    _formMatchField,
-                    _formMatchType,
-                    _formPattern,
+                    conditions,
                     _formCategoryId,
                     subId,
                     typeFilter,
@@ -701,6 +747,88 @@ else
         _testMatchResult = CategoryRuleEvaluator.Evaluate(
             _rules,
             new RuleMatchCandidate(_testDescription, _testRecipient, _testNotes, _testType, _testAmount));
+    }
+
+    private const int MaxConditions = global::Expenses.Services.Rules.CategoryRuleService.MaxConditions;
+
+    private void AddConditionRow()
+    {
+        if (_formConditions.Count < MaxConditions)
+        {
+            // A new row copies the field and match type of the last row: usually the next pattern is for the same field.
+            var last = _formConditions.LastOrDefault();
+            _formConditions.Add(new ConditionRow
+            {
+                Field = last?.Field ?? RuleMatchField.Description,
+                MatchType = last?.MatchType ?? RuleMatchType.Contains
+            });
+        }
+    }
+
+    /// <summary>
+    /// Consecutive include (or exclude) conditions with the same field and match type, shown together:
+    /// Description contains "Bcmc" or "Bancontact".
+    /// </summary>
+    private sealed record ConditionGroup(RuleMatchField Field, RuleMatchType MatchType, List<string> Patterns);
+
+    private static List<ConditionGroup> GroupConditions(IReadOnlyList<RuleCondition> conditions, bool exclude)
+    {
+        List<ConditionGroup> groups = [];
+        foreach (var condition in conditions.Where(c => c.IsExclude == exclude))
+        {
+            var last = groups.LastOrDefault();
+            if (last is not null && last.Field == condition.Field && last.MatchType == condition.MatchType)
+            {
+                last.Patterns.Add(condition.Pattern);
+            }
+            else
+            {
+                groups.Add(new ConditionGroup(condition.Field, condition.MatchType, [condition.Pattern]));
+            }
+        }
+
+        return groups;
+    }
+
+    private RenderFragment RenderConditionGroups(List<ConditionGroup> groups) => __builder =>
+    {
+        for (var g = 0; g < groups.Count; g++)
+        {
+            var group = groups[g];
+            if (g > 0)
+            {
+                <span class="text-muted small mx-1">or</span>
+            }
+            <span class="badge bg-light text-dark border">@FormatMatchField(group.Field)</span>
+            <span class="text-muted small mx-1">@FormatMatchType(group.MatchType)</span>
+            for (var p = 0; p < group.Patterns.Count; p++)
+            {
+                if (p > 0)
+                {
+                    <span class="text-muted small mx-1">or</span>
+                }
+                <code>@group.Patterns[p]</code>
+            }
+        }
+    };
+
+    /// <summary>Editable state of one condition row in the rule modal.</summary>
+    private sealed class ConditionRow
+    {
+        public RuleMatchField Field { get; set; } = RuleMatchField.Description;
+        public RuleMatchType MatchType { get; set; } = RuleMatchType.Contains;
+        public string Pattern { get; set; } = string.Empty;
+        public bool IsExclude { get; set; }
+
+        public static ConditionRow From(RuleCondition condition) => new()
+        {
+            Field = condition.Field,
+            MatchType = condition.MatchType,
+            Pattern = condition.Pattern,
+            IsExclude = condition.IsExclude
+        };
+
+        public RuleCondition ToCondition() => new(Field, MatchType, Pattern.Trim(), IsExclude);
     }
 
     private static string FormatMatchField(RuleMatchField field) => field switch

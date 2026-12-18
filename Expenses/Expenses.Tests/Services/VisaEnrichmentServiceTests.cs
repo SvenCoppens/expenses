@@ -44,9 +44,7 @@ public class VisaEnrichmentServiceTests : IClassFixture<SqliteTestDbFixture>
             Name = "EasyPark Rule",
             Priority = 1,
             IsEnabled = true,
-            MatchField = RuleMatchField.Description,
-            MatchType = RuleMatchType.Contains,
-            Pattern = "EasyPark",
+            Conditions = TestRules.Include("EasyPark"),
             CategoryId = transportCat.Id,
             SubcategoryId = parkingSub.Id
         };
@@ -171,9 +169,7 @@ public class VisaEnrichmentServiceTests : IClassFixture<SqliteTestDbFixture>
                 Name = "Zalando",
                 Priority = 1,
                 IsEnabled = true,
-                MatchField = RuleMatchField.Description,
-                MatchType = RuleMatchType.Contains,
-                Pattern = "Zalando",
+                Conditions = TestRules.Include("Zalando"),
                 CategoryId = clothing.Id,
                 MarkAsRefund = true
             });

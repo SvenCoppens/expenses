@@ -35,7 +35,7 @@ public class CategoryRuleServiceTests : IClassFixture<SqliteTestDbFixture>
         }
 
         var result = await CreateService().CreateRuleAsync(userId, new CreateCategoryRuleRequest(
-            "Tikkie", RuleMatchField.Description, RuleMatchType.Contains, "TIKKIE", food.Id,
+            "Tikkie", TestRules.Include(RuleMatchField.Description, RuleMatchType.Contains, "TIKKIE"), food.Id,
             TransactionTypeFilter: TransactionType.Expense, MarkAsRefund: true));
 
         result.IsSuccess.Should().BeFalse();
@@ -68,7 +68,7 @@ public class CategoryRuleServiceTests : IClassFixture<SqliteTestDbFixture>
 
         var service = CreateService();
         var rule = await service.CreateRuleAsync(userId, new CreateCategoryRuleRequest(
-            "Tikkie", RuleMatchField.Description, RuleMatchType.Contains, "TIKKIE", food.Id, MarkAsRefund: true));
+            "Tikkie", TestRules.Include(RuleMatchField.Description, RuleMatchType.Contains, "TIKKIE"), food.Id, MarkAsRefund: true));
         rule.IsSuccess.Should().BeTrue();
         rule.Value!.MarkAsRefund.Should().BeTrue();
 
@@ -107,16 +107,12 @@ public class CategoryRuleServiceTests : IClassFixture<SqliteTestDbFixture>
 
         var r1 = await service.CreateRuleAsync(userId, new CreateCategoryRuleRequest(
             "Generic Bancontact",
-            RuleMatchField.Description,
-            RuleMatchType.Contains,
-            "BCMC",
+            TestRules.Include(RuleMatchField.Description, RuleMatchType.Contains, "BCMC"),
             transportCat.Id));
 
         var r2 = await service.CreateRuleAsync(userId, new CreateCategoryRuleRequest(
             "Colruyt Groceries",
-            RuleMatchField.Recipient,
-            RuleMatchType.Contains,
-            "Colruyt",
+            TestRules.Include(RuleMatchField.Recipient, RuleMatchType.Contains, "Colruyt"),
             foodCat.Id,
             groceriesSub.Id));
 
@@ -195,16 +191,12 @@ public class CategoryRuleServiceTests : IClassFixture<SqliteTestDbFixture>
         var service = CreateService();
         await service.CreateRuleAsync(userId, new CreateCategoryRuleRequest(
             "Delhaize",
-            RuleMatchField.Description,
-            RuleMatchType.StartsWith,
-            "DELHAIZE",
+            TestRules.Include(RuleMatchField.Description, RuleMatchType.StartsWith, "DELHAIZE"),
             foodCat.Id));
 
         await service.CreateRuleAsync(userId, new CreateCategoryRuleRequest(
             "Salary",
-            RuleMatchField.Description,
-            RuleMatchType.Contains,
-            "Salary",
+            TestRules.Include(RuleMatchField.Description, RuleMatchType.Contains, "Salary"),
             salaryCat.Id,
             TransactionTypeFilter: TransactionType.Income));
 
@@ -248,14 +240,170 @@ public class CategoryRuleServiceTests : IClassFixture<SqliteTestDbFixture>
         // Act
         var result = await service.CreateRuleAsync(userId, new CreateCategoryRuleRequest(
             "Invalid Parent",
-            RuleMatchField.Description,
-            RuleMatchType.Contains,
-            "COLRUYT",
+            TestRules.Include(RuleMatchField.Description, RuleMatchType.Contains, "COLRUYT"),
             groceriesSub.Id));
 
         // Assert
         result.IsSuccess.Should().BeFalse();
         result.ErrorCode.Should().Be("INVALID_CATEGORY");
+    }
+
+    public static TheoryData<List<RuleCondition>, string> InvalidConditionSets => new()
+    {
+        { [], "NO_INCLUDE_CONDITION" },
+        { [new RuleCondition(RuleMatchField.Notes, RuleMatchType.Contains, "refund", IsExclude: true)], "NO_INCLUDE_CONDITION" },
+        { Enumerable.Range(1, 21).Select(i => new RuleCondition(RuleMatchField.Description, RuleMatchType.Contains, $"P{i}")).ToList(), "TOO_MANY_CONDITIONS" },
+        { [new RuleCondition(RuleMatchField.Description, RuleMatchType.Contains, "Bcmc"), new RuleCondition(RuleMatchField.Description, RuleMatchType.Contains, "  ")], "INVALID_PATTERN" },
+        { [new RuleCondition(RuleMatchField.Description, RuleMatchType.Contains, new string('x', 501))], "PATTERN_TOO_LONG" },
+        { [new RuleCondition((RuleMatchField)99, RuleMatchType.Contains, "Bcmc")], "INVALID_CONDITION" }
+    };
+
+    [Theory]
+    [MemberData(nameof(InvalidConditionSets))]
+    public void ValidateRuleInput_InvalidConditions_ReturnsErrorCode(List<RuleCondition> conditions, string expectedCode)
+    {
+        // Act
+        var error = CategoryRuleService.ValidateRuleInput("Rule", conditions, null, null);
+
+        // Assert
+        error.Should().NotBeNull();
+        error!.Value.Code.Should().Be(expectedCode);
+    }
+
+    [Fact]
+    public void ValidateRuleInput_InvalidRegex_NamesTheConditionPosition()
+    {
+        // Arrange
+        List<RuleCondition> conditions =
+        [
+            new(RuleMatchField.Description, RuleMatchType.Contains, "Bcmc"),
+            new(RuleMatchField.Description, RuleMatchType.Regex, "([unclosed")
+        ];
+
+        // Act
+        var error = CategoryRuleService.ValidateRuleInput("Rule", conditions, null, null);
+
+        // Assert
+        error.Should().NotBeNull();
+        error!.Value.Code.Should().Be("INVALID_REGEX");
+        error.Value.Message.Should().StartWith("Condition 2");
+    }
+
+    [Fact]
+    public void ValidateRuleInput_IncludeAndExcludeConditions_IsValid()
+    {
+        List<RuleCondition> conditions =
+        [
+            new(RuleMatchField.Description, RuleMatchType.Contains, "Bcmc"),
+            new(RuleMatchField.Description, RuleMatchType.Regex, "^BANCONTACT"),
+            new(RuleMatchField.Notes, RuleMatchType.Contains, "terugbetaling", IsExclude: true)
+        ];
+
+        CategoryRuleService.ValidateRuleInput("Rule", conditions, null, null).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task CreateRuleAsync_SeveralConditions_StoresThemInOrderWithTrimmedPatterns_AndNamesRuleAfterFirstInclude()
+    {
+        // Arrange
+        var userId = "rule-conditions-" + Guid.NewGuid();
+        var food = new Category { UserId = userId, Name = "Food", DisplayOrder = 1 };
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.Users.Add(new ApplicationUser { Id = userId, UserName = userId, Email = $"{userId}@test.local" });
+            ctx.Categories.Add(food);
+            await ctx.SaveChangesAsync();
+        }
+
+        List<RuleCondition> conditions =
+        [
+            new(RuleMatchField.Notes, RuleMatchType.Contains, "  terugbetaling ", IsExclude: true),
+            new(RuleMatchField.Description, RuleMatchType.Contains, "  Bcmc "),
+            new(RuleMatchField.Recipient, RuleMatchType.Equals, "Bancontact")
+        ];
+
+        // Act
+        var result = await CreateService().CreateRuleAsync(userId, new CreateCategoryRuleRequest("  ", conditions, food.Id));
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Name.Should().Be("Bcmc");
+
+        var stored = (await CreateService().GetRulesAsync(userId)).Value!.Single();
+        stored.Conditions.Should().Equal(
+            new RuleCondition(RuleMatchField.Notes, RuleMatchType.Contains, "terugbetaling", IsExclude: true),
+            new RuleCondition(RuleMatchField.Description, RuleMatchType.Contains, "Bcmc"),
+            new RuleCondition(RuleMatchField.Recipient, RuleMatchType.Equals, "Bancontact"));
+    }
+
+    [Fact]
+    public async Task UpdateRuleAsync_ReplacesConditions()
+    {
+        // Arrange
+        var userId = "rule-update-conditions-" + Guid.NewGuid();
+        var food = new Category { UserId = userId, Name = "Food", DisplayOrder = 1 };
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.Users.Add(new ApplicationUser { Id = userId, UserName = userId, Email = $"{userId}@test.local" });
+            ctx.Categories.Add(food);
+            await ctx.SaveChangesAsync();
+        }
+
+        var service = CreateService();
+        var created = await service.CreateRuleAsync(userId, new CreateCategoryRuleRequest("Kreme", TestRules.Include("Bcmc"), food.Id));
+
+        // Act
+        var updated = await service.UpdateRuleAsync(userId, new UpdateCategoryRuleRequest(
+            created.Value!.Id,
+            "Kreme",
+            [new(RuleMatchField.Description, RuleMatchType.Contains, "Bcmc"), new(RuleMatchField.Description, RuleMatchType.Contains, "Bancontact")],
+            food.Id));
+
+        // Assert
+        updated.IsSuccess.Should().BeTrue();
+        var stored = (await service.GetRulesAsync(userId)).Value!.Single();
+        stored.Conditions.Select(c => c.Pattern).Should().Equal("Bcmc", "Bancontact");
+    }
+
+    [Fact]
+    public async Task ApplyRulesToExistingTransactionsAsync_ExcludeCondition_LeavesExcludedTransactionUncategorized()
+    {
+        // Arrange
+        var userId = "rule-apply-exclude-" + Guid.NewGuid();
+        var food = new Category { UserId = userId, Name = "Food", DisplayOrder = 1 };
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.Users.Add(new ApplicationUser { Id = userId, UserName = userId, Email = $"{userId}@test.local" });
+            ctx.Categories.Add(food);
+            ctx.Transactions.AddRange(
+                new Transaction { UserId = userId, Date = new DateOnly(2026, 12, 1), Amount = 12m, Description = "Bcmc KREME", Type = TransactionType.Expense },
+                new Transaction { UserId = userId, Date = new DateOnly(2026, 12, 2), Amount = 9m, Description = "Bancontact KREME", Type = TransactionType.Expense },
+                new Transaction { UserId = userId, Date = new DateOnly(2026, 12, 3), Amount = 5m, Description = "Bcmc KREME", Notes = "terugbetaling", Type = TransactionType.Expense });
+            await ctx.SaveChangesAsync();
+        }
+
+        var service = CreateService();
+        await service.CreateRuleAsync(userId, new CreateCategoryRuleRequest(
+            "Kreme",
+            [
+                new(RuleMatchField.Description, RuleMatchType.Contains, "Bcmc"),
+                new(RuleMatchField.Description, RuleMatchType.Contains, "Bancontact"),
+                new(RuleMatchField.Notes, RuleMatchType.Contains, "terugbetaling", IsExclude: true)
+            ],
+            food.Id));
+
+        // Act
+        var applyResult = await service.ApplyRulesToExistingTransactionsAsync(userId);
+
+        // Assert
+        applyResult.Value.Should().Be(2);
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            var txs = await ctx.Transactions.Where(t => t.UserId == userId).OrderBy(t => t.Date).ToListAsync();
+            txs[0].CategoryId.Should().Be(food.Id);
+            txs[1].CategoryId.Should().Be(food.Id);
+            txs[2].CategoryId.Should().BeNull("the exclude condition blocks the rule");
+        }
     }
 
     [Fact]
@@ -276,9 +424,7 @@ public class CategoryRuleServiceTests : IClassFixture<SqliteTestDbFixture>
         var service = CreateService();
         var createResult = await service.CreateRuleAsync(userId, new CreateCategoryRuleRequest(
             "Colruyt",
-            RuleMatchField.Description,
-            RuleMatchType.Contains,
-            "COLRUYT",
+            TestRules.Include(RuleMatchField.Description, RuleMatchType.Contains, "COLRUYT"),
             foodCat.Id,
             groceriesSub.Id));
         createResult.IsSuccess.Should().BeTrue();

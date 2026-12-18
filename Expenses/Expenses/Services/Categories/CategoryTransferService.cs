@@ -16,13 +16,13 @@ public class CategoryTransferService(
     IDbContextFactory<ApplicationDbContext> dbContextFactory,
     ILogger<CategoryTransferService> logger) : ICategoryTransferService
 {
-    public const int CurrentFormatVersion = 1;
+    // Version 2: rules have a list of conditions instead of one MatchField/MatchType/Pattern. Version 1 files are not imported.
+    public const int CurrentFormatVersion = 2;
     public const long MaxImportBytes = 1L * 1024L * 1024L; // 1 MB
 
     private const int MaxCategoryNameLength = 100;
     private const int MaxColorCodeLength = 7;
     private const int MaxIconLength = 50;
-    private const int MaxRuleNameLength = 150;
 
     internal static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web)
     {
@@ -82,9 +82,7 @@ public class CategoryTransferService(
                 .Select(r => new CategoryRuleTransferItem(
                     r.Name,
                     r.IsEnabled,
-                    r.MatchField,
-                    r.MatchType,
-                    r.Pattern,
+                    r.Conditions,
                     r.TransactionTypeFilter,
                     r.MinAmount,
                     r.MaxAmount,
@@ -256,9 +254,7 @@ public class CategoryTransferService(
             var categoryNamesById = existingCategories.ToDictionary(c => c.Id, c => c.Name.Trim());
             var ruleFingerprints = new HashSet<string>(
                 existingRules.Select(r => BuildRuleFingerprint(
-                    r.MatchField,
-                    r.MatchType,
-                    r.Pattern,
+                    r.Conditions,
                     categoryNamesById.GetValueOrDefault(r.CategoryId, string.Empty),
                     r.SubcategoryId is { } sid ? categoryNamesById.GetValueOrDefault(sid) : null,
                     r.TransactionTypeFilter,
@@ -290,11 +286,9 @@ public class CategoryTransferService(
                         "UNKNOWN_SUBCATEGORY");
                 }
 
-                var pattern = ruleItem.Pattern.Trim();
+                var conditions = CategoryRuleService.NormalizeConditions(ruleItem.Conditions);
                 var fingerprint = BuildRuleFingerprint(
-                    ruleItem.MatchField,
-                    ruleItem.MatchType,
-                    pattern,
+                    conditions,
                     category.Name,
                     subcategory?.Name,
                     ruleItem.TransactionTypeFilter,
@@ -307,17 +301,13 @@ public class CategoryTransferService(
                     continue;
                 }
 
-                var ruleName = string.IsNullOrWhiteSpace(ruleItem.Name) ? pattern : ruleItem.Name.Trim();
-
                 context.CategoryRules.Add(new CategoryRule
                 {
                     UserId = userId,
-                    Name = ruleName.Length > MaxRuleNameLength ? ruleName[..MaxRuleNameLength] : ruleName,
+                    Name = CategoryRuleService.BuildRuleName(ruleItem.Name, conditions),
                     Priority = nextPriority++,
                     IsEnabled = ruleItem.IsEnabled,
-                    MatchField = ruleItem.MatchField,
-                    MatchType = ruleItem.MatchType,
-                    Pattern = pattern,
+                    Conditions = conditions,
                     TransactionTypeFilter = ruleItem.TransactionTypeFilter,
                     MinAmount = ruleItem.MinAmount,
                     MaxAmount = ruleItem.MaxAmount,
@@ -389,6 +379,11 @@ public class CategoryTransferService(
             return ($"The file was made by a newer version of the app (format {document.FormatVersion}). Update this installation first.", "UNSUPPORTED_VERSION");
         }
 
+        if (document.FormatVersion < CurrentFormatVersion)
+        {
+            return ($"The file uses an older export format (format {document.FormatVersion}) that is no longer supported. Export it again from an up-to-date installation.", "UNSUPPORTED_VERSION");
+        }
+
         foreach (var category in document.Categories ?? [])
         {
             if (category is null)
@@ -429,16 +424,14 @@ public class CategoryTransferService(
                 return ($"Rule '{DisplayRuleName(rule)}' has no category.", "INVALID_RULE");
             }
 
-            if (!Enum.IsDefined(rule.MatchField) || !Enum.IsDefined(rule.MatchType) ||
-                (rule.TransactionTypeFilter.HasValue && !Enum.IsDefined(rule.TransactionTypeFilter.Value)))
+            if (rule.TransactionTypeFilter.HasValue && !Enum.IsDefined(rule.TransactionTypeFilter.Value))
             {
-                return ($"Rule '{DisplayRuleName(rule)}' has an unknown match field, match type or transaction type.", "INVALID_RULE");
+                return ($"Rule '{DisplayRuleName(rule)}' has an unknown transaction type.", "INVALID_RULE");
             }
 
             var ruleError = CategoryRuleService.ValidateRuleInput(
                 rule.Name ?? string.Empty,
-                rule.Pattern ?? string.Empty,
-                rule.MatchType,
+                rule.Conditions,
                 rule.MinAmount,
                 rule.MaxAmount,
                 rule.MarkAsRefund,
@@ -492,18 +485,21 @@ public class CategoryTransferService(
     }
 
     private static string BuildRuleFingerprint(
-        RuleMatchField matchField,
-        RuleMatchType matchType,
-        string pattern,
+        IReadOnlyList<RuleCondition> conditions,
         string categoryName,
         string? subcategoryName,
         TransactionType? typeFilter,
         decimal? minAmount,
         decimal? maxAmount) =>
         string.Join('|',
-            matchField,
-            matchType,
-            pattern.Trim().ToUpperInvariant(),
+            // Sorted, so the same conditions in another order count as the same rule.
+            string.Join(';', conditions
+                .Select(c => string.Join(':',
+                    c.IsExclude ? "EXCLUDE" : "INCLUDE",
+                    c.Field,
+                    c.MatchType,
+                    CategoryRuleEvaluator.NormalizeWhitespace(c.Pattern).ToUpperInvariant()))
+                .Order(StringComparer.Ordinal)),
             categoryName.Trim().ToUpperInvariant(),
             (subcategoryName ?? string.Empty).Trim().ToUpperInvariant(),
             typeFilter?.ToString() ?? string.Empty,
@@ -511,7 +507,9 @@ public class CategoryTransferService(
             maxAmount?.ToString("0.##########", CultureInfo.InvariantCulture) ?? string.Empty);
 
     private static string DisplayRuleName(CategoryRuleTransferItem rule) =>
-        string.IsNullOrWhiteSpace(rule.Name) ? (rule.Pattern ?? string.Empty).Trim() : rule.Name.Trim();
+        string.IsNullOrWhiteSpace(rule.Name)
+            ? rule.Conditions?.FirstOrDefault(c => c is not null && !c.IsExclude)?.Pattern?.Trim() ?? string.Empty
+            : rule.Name.Trim();
 
     private static string? NullIfBlank(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
