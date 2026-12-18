@@ -26,6 +26,14 @@ public sealed record MoveSubcategoryResult(
     int RulesMoved
 );
 
+public sealed record MoveMainCategoryResult(
+    CategoryDto Category,
+    string NewParentName,
+    IReadOnlyList<string> LiftedSubcategoryNames,
+    int TransactionsMoved,
+    int RulesMoved
+);
+
 public sealed record UpdateCategoryRequest(
     string Name,
     Guid? ParentCategoryId = null,

@@ -35,6 +35,17 @@ public interface ICategoryService
         Guid newParentCategoryId,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Turns a main category into a subcategory of another main category. Because categories are limited to
+    /// two levels, its own subcategories are lifted up to become subcategories of the new parent as well.
+    /// Transactions and category rules are re-pointed accordingly. All changes are saved together.
+    /// </summary>
+    Task<Result<MoveMainCategoryResult>> MoveMainCategoryUnderAsync(
+        string userId,
+        Guid categoryId,
+        Guid newParentCategoryId,
+        CancellationToken cancellationToken = default);
+
     Task<Result> DeleteCategoryAsync(
         string userId,
         Guid id,

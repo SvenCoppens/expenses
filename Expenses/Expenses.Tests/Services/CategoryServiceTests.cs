@@ -845,6 +845,104 @@ public sealed class CategoryServiceTests : IClassFixture<SqliteTestDbFixture>
     }
 
     [Fact]
+    public async Task MoveMainCategoryUnderAsync_MakesItASubcategoryAndLiftsItsSubcategories()
+    {
+        // Arrange: move Food (Frieten, Groceries) under FastFood (Burgers)
+        var seed = await SeedMoveScenarioAsync();
+
+        // Act
+        var result = await CreateSut().MoveMainCategoryUnderAsync(seed.UserId, seed.Food.Id, seed.FastFood.Id);
+
+        // Assert
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        result.Value!.NewParentName.Should().Be("FastFood");
+        result.Value.LiftedSubcategoryNames.Should().Equal("Frieten", "Groceries");
+        result.Value.TransactionsMoved.Should().Be(4);
+        result.Value.RulesMoved.Should().Be(2);
+
+        await using var verify = await _fixture.Factory.CreateDbContextAsync();
+        var categories = await verify.Categories.AsNoTracking().Where(c => c.UserId == seed.UserId).ToListAsync();
+        categories.Where(c => c.ParentCategoryId == null).Select(c => c.Name).Should().Equal("FastFood");
+        categories.Where(c => c.ParentCategoryId == seed.FastFood.Id).OrderBy(c => c.DisplayOrder).Select(c => (c.Name, c.DisplayOrder))
+            .Should().Equal(("Burgers", 4), ("Food", 5), ("Frieten", 6), ("Groceries", 7));
+
+        var transactions = await verify.Transactions.AsNoTracking().Where(t => t.UserId == seed.UserId).ToListAsync();
+        transactions.Should().OnlyContain(t => t.CategoryId == seed.FastFood.Id);
+        transactions.Where(t => t.Description.StartsWith("Frituur")).Should().OnlyContain(t => t.SubcategoryId == seed.Frieten.Id);
+        transactions.Single(t => t.Description == "Colruyt").SubcategoryId.Should().Be(seed.Groceries.Id);
+        transactions.Single(t => t.Description == "Food only").SubcategoryId.Should().Be(seed.Food.Id, "a transaction with only the old main category now uses it as subcategory");
+
+        var rules = await verify.CategoryRules.AsNoTracking().Where(r => r.UserId == seed.UserId).ToListAsync();
+        rules.Should().OnlyContain(r => r.CategoryId == seed.FastFood.Id);
+        rules.Single(r => r.Name == "Frituur").SubcategoryId.Should().Be(seed.Frieten.Id);
+        rules.Single(r => r.Name == "Colruyt").SubcategoryId.Should().Be(seed.Groceries.Id);
+    }
+
+    [Fact]
+    public async Task MoveMainCategoryUnderAsync_RuleOnMainCategoryOnly_GetsItAsSubcategory()
+    {
+        // Arrange
+        var seed = await SeedMoveScenarioAsync();
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.CategoryRules.Add(new CategoryRule { UserId = seed.UserId, Name = "Any food", Priority = 3, Pattern = "food", CategoryId = seed.Food.Id });
+            await ctx.SaveChangesAsync();
+        }
+
+        // Act
+        var result = await CreateSut().MoveMainCategoryUnderAsync(seed.UserId, seed.Food.Id, seed.FastFood.Id);
+
+        // Assert
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        await using var verify = await _fixture.Factory.CreateDbContextAsync();
+        var rule = await verify.CategoryRules.AsNoTracking().SingleAsync(r => r.UserId == seed.UserId && r.Name == "Any food");
+        rule.CategoryId.Should().Be(seed.FastFood.Id);
+        rule.SubcategoryId.Should().Be(seed.Food.Id);
+    }
+
+    [Theory]
+    [InlineData("Food")]      // the moved category itself clashes
+    [InlineData("groceries")] // one of its lifted subcategories clashes (case-insensitive)
+    public async Task MoveMainCategoryUnderAsync_NameClashUnderTarget_FailsAndChangesNothing(string clashingName)
+    {
+        // Arrange
+        var seed = await SeedMoveScenarioAsync();
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.Categories.Add(new Category { UserId = seed.UserId, Name = clashingName, ParentCategoryId = seed.FastFood.Id });
+            await ctx.SaveChangesAsync();
+        }
+
+        // Act
+        var result = await CreateSut().MoveMainCategoryUnderAsync(seed.UserId, seed.Food.Id, seed.FastFood.Id);
+
+        // Assert
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be("DUPLICATE_NAME");
+
+        await using var verify = await _fixture.Factory.CreateDbContextAsync();
+        (await verify.Categories.AsNoTracking().SingleAsync(c => c.Id == seed.Food.Id)).ParentCategoryId.Should().BeNull();
+        (await verify.Categories.AsNoTracking().SingleAsync(c => c.Id == seed.Frieten.Id)).ParentCategoryId.Should().Be(seed.Food.Id);
+        (await verify.Transactions.AsNoTracking().Where(t => t.UserId == seed.UserId).Select(t => t.CategoryId).ToListAsync())
+            .Should().OnlyContain(id => id == seed.Food.Id);
+    }
+
+    [Fact]
+    public async Task MoveMainCategoryUnderAsync_InvalidRequests_ReturnFailure()
+    {
+        // Arrange
+        var seed = await SeedMoveScenarioAsync();
+        var sut = CreateSut();
+
+        // Act & Assert
+        (await sut.MoveMainCategoryUnderAsync(seed.UserId, seed.Food.Id, seed.Food.Id)).ErrorCode.Should().Be("INVALID_PARENT");
+        (await sut.MoveMainCategoryUnderAsync(seed.UserId, seed.Frieten.Id, seed.FastFood.Id)).ErrorCode.Should().Be("NOT_A_MAIN_CATEGORY");
+        (await sut.MoveMainCategoryUnderAsync(seed.UserId, seed.FastFood.Id, seed.Groceries.Id)).ErrorCode.Should().Be("MAX_DEPTH_EXCEEDED");
+        (await sut.MoveMainCategoryUnderAsync(seed.UserId, seed.Food.Id, Guid.NewGuid())).ErrorCode.Should().Be("PARENT_NOT_FOUND");
+        (await sut.MoveMainCategoryUnderAsync(CreateUserId(), seed.Food.Id, seed.FastFood.Id)).ErrorCode.Should().Be("CATEGORY_NOT_FOUND");
+    }
+
+    [Fact]
     public async Task MoveSubcategoryAsync_OtherUsersCategories_AreNotFound()
     {
         // Arrange

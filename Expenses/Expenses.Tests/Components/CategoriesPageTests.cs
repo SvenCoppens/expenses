@@ -498,6 +498,36 @@ public sealed class CategoriesPageTests : BunitTestContext
     }
 
     [Fact]
+    public async Task Categories_MoveMainCategory_ExplainsLiftAndCallsService()
+    {
+        // Arrange
+        var (food, _, fastFood) = ArrangeMoveScenario();
+        MockCategoryService.MoveMainCategoryUnderAsync(DefaultUserId, food.Id, fastFood.Id, Arg.Any<CancellationToken>())
+            .Returns(Result<MoveMainCategoryResult>.Success(new MoveMainCategoryResult(
+                food with { ParentCategoryId = fastFood.Id, Subcategories = [] }, "FastFood", ["Frieten"], TransactionsMoved: 30, RulesMoved: 1)));
+
+        var cut = RenderComponent<Categories>();
+
+        // Act
+        cut.Find("[data-testid='move-category-Food']").Click();
+
+        // Assert: dialog explains the lift and does not offer Food itself as target
+        cut.Find("[data-testid='move-main-category-info']").TextContent.Should().Contain("Frieten");
+        cut.FindAll("#move-target-select option").Select(o => o.TextContent.Trim()).Should().Contain("FastFood").And.NotContain("Food");
+
+        // Act
+        cut.Find("#move-target-select").Change(fastFood.Id.ToString());
+        await cut.Find("[data-testid='move-subcategory-confirm']").ClickAsync(new());
+
+        // Assert
+        await MockCategoryService.Received(1).MoveMainCategoryUnderAsync(DefaultUserId, food.Id, fastFood.Id, Arg.Any<CancellationToken>());
+        await MockCategoryService.DidNotReceiveWithAnyArgs().MoveSubcategoryAsync(default!, default, default, default);
+        cut.WaitForAssertion(() =>
+            cut.Find("[data-testid='categories-success']").TextContent
+                .Should().Contain("'Food' is now a subcategory of FastFood: 30 transactions and 1 rule updated. Frieten moved along"));
+    }
+
+    [Fact]
     public async Task Categories_MoveSubcategoryFailure_ShowsError()
     {
         // Arrange

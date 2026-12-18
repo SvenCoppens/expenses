@@ -80,6 +80,16 @@ else
                         <button type="button" class="btn btn-outline-primary" @onclick="() => OpenEditModal(parent)">
                             Edit
                         </button>
+                        @if (_categories.Count > 1)
+                        {
+                            <button type="button"
+                                    class="btn btn-outline-secondary"
+                                    title="Make this a subcategory of another main category"
+                                    data-testid="move-category-@parent.Name"
+                                    @onclick="() => OpenMoveModal(parent, null)">
+                                Move
+                            </button>
+                        }
                         <button type="button" class="btn btn-outline-danger" @onclick="() => ConfirmDelete(parent.Id, parent.Name)">
                             Delete
                         </button>
@@ -118,24 +128,44 @@ else
     </div>
 }
 
-@if (_moveSubcategory is not null && _moveCurrentParent is not null)
+@if (_moveCategory is not null)
 {
+    var excludedTargetId = _moveCurrentParent?.Id ?? _moveCategory.Id;
+    var liftedSubcategories = _moveCategory.Subcategories ?? [];
     <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background-color: rgba(0,0,0,0.5);" data-testid="move-subcategory-dialog">
         <div class="modal-dialog">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h5 class="modal-title">Move "@_moveSubcategory.Name"</h5>
+                    <h5 class="modal-title">Move "@_moveCategory.Name"</h5>
                     <button type="button" class="btn-close" aria-label="Close" @onclick="CloseMoveModal" disabled="@_isMoving"></button>
                 </div>
                 <div class="modal-body">
-                    <p class="small text-muted">
-                        Currently under <strong>@_moveCurrentParent.Name</strong>. All transactions and category rules that use
-                        <strong>@_moveSubcategory.Name</strong> move with it.
-                    </p>
+                    @if (_moveCurrentParent is not null)
+                    {
+                        <p class="small text-muted">
+                            Currently under <strong>@_moveCurrentParent.Name</strong>. All transactions and category rules that use
+                            <strong>@_moveCategory.Name</strong> move with it.
+                        </p>
+                    }
+                    else
+                    {
+                        <p class="small text-muted" data-testid="move-main-category-info">
+                            <strong>@_moveCategory.Name</strong> becomes a subcategory of the category you choose, and its transactions
+                            and category rules move with it.
+                            @if (liftedSubcategories.Count > 0)
+                            {
+                                <span>
+                                    Categories can only be two levels deep, so its subcategories
+                                    (<strong>@string.Join(", ", liftedSubcategories.Select(s => s.Name))</strong>)
+                                    become subcategories of the new category too, next to @_moveCategory.Name.
+                                </span>
+                            }
+                        </p>
+                    }
                     <label class="form-label" for="move-target-select">Move to</label>
                     <select id="move-target-select" class="form-select" @bind="_moveTargetId" disabled="@_isMoving">
                         <option value="">Choose a main category...</option>
-                        @foreach (var target in _categories.Where(c => c.Id != _moveCurrentParent.Id))
+                        @foreach (var target in _categories.Where(c => c.Id != excludedTargetId))
                         {
                             <option value="@target.Id">@target.Name</option>
                         }
@@ -174,30 +204,31 @@ else
     private Guid? _categoryToDeleteId;
 
     private string? _successMessage;
-    private CategoryDto? _moveSubcategory;
+    // The category being moved; _moveCurrentParent is null when it is a main category.
+    private CategoryDto? _moveCategory;
     private CategoryDto? _moveCurrentParent;
     private Guid? _moveTargetId;
     private bool _isMoving;
 
-    private void OpenMoveModal(CategoryDto subcategory, CategoryDto currentParent)
+    private void OpenMoveModal(CategoryDto category, CategoryDto? currentParent)
     {
         _errorMessage = null;
         _successMessage = null;
-        _moveSubcategory = subcategory;
+        _moveCategory = category;
         _moveCurrentParent = currentParent;
         _moveTargetId = null;
     }
 
     private void CloseMoveModal()
     {
-        _moveSubcategory = null;
+        _moveCategory = null;
         _moveCurrentParent = null;
         _moveTargetId = null;
     }
 
     private async Task ExecuteMoveAsync()
     {
-        if (string.IsNullOrEmpty(_userId) || _moveSubcategory is null || !_moveTargetId.HasValue)
+        if (string.IsNullOrEmpty(_userId) || _moveCategory is null || !_moveTargetId.HasValue)
         {
             return;
         }
@@ -205,22 +236,40 @@ else
         _isMoving = true;
         try
         {
-            var result = await CategoryService.MoveSubcategoryAsync(_userId, _moveSubcategory.Id, _moveTargetId.Value);
-            if (result.IsSuccess && result.Value is not null)
+            string? errorMessage;
+            if (_moveCurrentParent is not null)
             {
-                var r = result.Value;
-                _errorMessage = null;
-                _successMessage =
-                    $"Moved '{r.Subcategory.Name}' from {r.OldParentName} to {r.NewParentName}: " +
-                    $"{r.TransactionsMoved} {(r.TransactionsMoved == 1 ? "transaction" : "transactions")} and " +
-                    $"{r.RulesMoved} {(r.RulesMoved == 1 ? "rule" : "rules")} updated.";
-                CloseMoveModal();
-                await LoadCategoriesAsync();
+                var result = await CategoryService.MoveSubcategoryAsync(_userId, _moveCategory.Id, _moveTargetId.Value);
+                errorMessage = result.IsSuccess && result.Value is not null ? null : result.ErrorMessage ?? "Failed to move the subcategory.";
+                if (errorMessage is null)
+                {
+                    var r = result.Value!;
+                    _successMessage =
+                        $"Moved '{r.Subcategory.Name}' from {r.OldParentName} to {r.NewParentName}: " +
+                        $"{Pluralize(r.TransactionsMoved, "transaction")} and {Pluralize(r.RulesMoved, "rule")} updated.";
+                }
             }
             else
             {
-                _errorMessage = result.ErrorMessage ?? "Failed to move the subcategory.";
-                CloseMoveModal();
+                var result = await CategoryService.MoveMainCategoryUnderAsync(_userId, _moveCategory.Id, _moveTargetId.Value);
+                errorMessage = result.IsSuccess && result.Value is not null ? null : result.ErrorMessage ?? "Failed to move the category.";
+                if (errorMessage is null)
+                {
+                    var r = result.Value!;
+                    var lifted = r.LiftedSubcategoryNames.Count > 0
+                        ? $" {string.Join(", ", r.LiftedSubcategoryNames)} moved along as subcategories of {r.NewParentName}."
+                        : string.Empty;
+                    _successMessage =
+                        $"'{r.Category.Name}' is now a subcategory of {r.NewParentName}: " +
+                        $"{Pluralize(r.TransactionsMoved, "transaction")} and {Pluralize(r.RulesMoved, "rule")} updated." + lifted;
+                }
+            }
+
+            _errorMessage = errorMessage;
+            CloseMoveModal();
+            if (errorMessage is null)
+            {
+                await LoadCategoriesAsync();
             }
         }
         finally
@@ -228,6 +277,8 @@ else
             _isMoving = false;
         }
     }
+
+    private static string Pluralize(int count, string noun) => $"{count} {noun}{(count == 1 ? string.Empty : "s")}";
 
     protected override async Task OnInitializedAsync()
     {
