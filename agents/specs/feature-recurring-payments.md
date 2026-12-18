@@ -1,0 +1,78 @@
+# Feature: Recurring Payments & Subscriptions - Architecture Plan
+
+Status: **Planned** (spec agreed 2026-12-18, not started)
+
+Decisions taken with the user:
+1. Results live in the **"Recurring payments" tab of the Insights page**; price increases also appear as signals (`feature-outliers.md`).
+
+Depends on: `feature-outliers.md` (`MerchantKey`), `feature-category-trends.md` (Insights page). Uses `feature-fixed-variable-costs.md` for the fixed/variable split when available.
+
+## 1. User Story
+
+### Description
+
+As a user, I want to see every payment that repeats (subscriptions, insurance, memberships, energy), what each costs me per year, which ones went up in price and which ones seem to have stopped, so I can decide what to cancel or renegotiate and check that cancellations really took effect.
+
+### Detection
+
+- Input: Expense transactions of the last 18 months, grouped by `MerchantKey` (refunds and income are ignored; salary is not a "subscription").
+- A group is recurring when it has **at least 3 payments** whose intervals fit one cadence:
+
+  | Cadence | Interval (days) | Yearly cost |
+  |---|---|---|
+  | Monthly | 25-35 | typical amount × 12 |
+  | Quarterly | 80-100 | × 4 |
+  | Yearly | 350-380 (2 payments are enough) | × 1 |
+
+  At most one interval may be off (a skipped or doubled month), and amounts must be within ±20% of their median **or** the latest amount differs only by a price change (see below).
+- Typical amount = median of the last 3 payments.
+- Status: **Active** (last payment within 1.5 intervals); **Possibly stopped** (no payment for more than 1.5 intervals: confirms a cancellation, or flags a missed payment).
+- Price change: latest amount vs the one before ≥ 5% and ≥ €1 different. An increase becomes a `PriceIncrease` signal for `feature-outliers.md`.
+- Next expected date = last date + cadence.
+- Unenriched PayPal debits (`PAYPAL`) are not detected as one big subscription: they are excluded, with a hint to run PayPal enrichment.
+
+### User actions (persisted)
+
+- **Confirm** ("yes, this is a subscription") and **Ignore** ("not recurring", e.g. the weekly bakery) per merchant key; ignored ones are hidden behind a "show ignored" toggle.
+- Optional **display name** ("Netflix" instead of `NETFLIX.COM AMSTERDAM`).
+- New table `RecurringPaymentPreferences` (Id, UserId, MerchantKey ≤ 200, Status Confirmed/Ignored/null, DisplayName? ≤ 100, CreatedAtUtc), unique (UserId, MerchantKey).
+
+### The tab
+
+- Summary: total yearly cost of active recurring payments, split fixed/variable, and count.
+- Table: name, category, cadence, typical amount, yearly cost, last payment, next expected, status, price change (badge with old → new and the yearly impact), actions.
+- Sorting by yearly cost (default), name, next expected date. Filters: active / possibly stopped / ignored.
+- A row links to Transactions searched on that merchant over the last 18 months.
+
+### Acceptance Criteria
+
+- [ ] `RecurringPaymentDetector` (pure, in `Services/Insights/`) implementing the rules above, fully unit-tested without a database.
+- [ ] `IInsightsService.GetRecurringPaymentsAsync(userId)` and `SetRecurringPaymentPreferenceAsync(userId, merchantKey, status, displayName)` (Result pattern, user-scoped).
+- [ ] Migration for `RecurringPaymentPreferences`; SQLite snapshot restore keeps working (`DatabaseBackupService` only requires the core tables).
+- [ ] Insights page "Recurring payments" tab as described.
+- [ ] `PriceIncrease` signals feed the Outliers tab and Home card.
+
+### Non-Functional Requirements
+
+- Detection in memory on one query of 18 months of expenses.
+- Thresholds in `InsightThresholds` with the other insight constants.
+
+## 2. Affected Components
+
+| Layer | File | Change |
+|---|---|---|
+| Models | `Models/Entities/RecurringPaymentPreference.cs` (new), `Models/Enums/RecurringPaymentStatus.cs` (new), `Models/DTOs/InsightsDtos.cs` | entity, DTOs |
+| Data | configuration + migration, `ApplicationDbContext` | table |
+| Services | `Services/Insights/RecurringPaymentDetector.cs` (new), `InsightsService.cs`, `InsightThresholds.cs` | detection, preferences, signals |
+| Components | `Pages/Insights.razor` (tab) | UI |
+
+## 3. Tests
+
+- `RecurringPaymentDetectorTests`: monthly/quarterly/yearly detected; 2 payments only for yearly; one skipped month tolerated, two not; irregular amounts rejected; price increase detected and also tolerated for detection; possibly stopped after 1.5 intervals; `PAYPAL` excluded; refunds ignored; next expected date.
+- `InsightsServiceTests`: preferences are per user; ignored hidden by default; display name used; yearly totals and fixed/variable split.
+- bUnit: tab renders rows, price-change badge, ignore/confirm calls the service.
+
+## 4. Open Questions
+
+1. Should a confirmed subscription automatically count as fixed, regardless of its category? Recommended: no, keep fixed/variable on categories; show a hint if a confirmed subscription sits in a variable category.
+2. Weekly cadence (e.g. a weekly meal box)? Not in v1.
