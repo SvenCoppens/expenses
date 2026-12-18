@@ -6,6 +6,9 @@
 
 main {
     flex: 1;
+    /* A flex item defaults to min-width: auto and grows to fit wide content (tables),
+       pushing the page sideways; 0 lets .table-responsive scroll inside instead. */
+    min-width: 0;
 }
 
 .sidebar {

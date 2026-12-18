@@ -1,0 +1,12 @@
+/* Long bank text (unbroken references, IBANs, group names) must wrap rather than widen the table. */
+.tx-description {
+    min-width: 14rem;
+    overflow-wrap: anywhere;
+}
+
+.tx-notes {
+    min-width: 12rem;
+    max-width: 24rem;
+    overflow-wrap: anywhere;
+    font-size: 0.875rem;
+}

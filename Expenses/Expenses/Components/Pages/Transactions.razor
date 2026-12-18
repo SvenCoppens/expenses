@@ -256,13 +256,13 @@ else
                                        @onchange="e => ToggleGroupSelection(memberIds, e)" />
                             </td>
                             <td>@group.GroupDate?.ToString("yyyy-MM-dd")</td>
-                            <td>
-                                <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none text-dark fw-semibold"
+                            <td class="tx-description">
+                                <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none text-dark fw-semibold text-start"
                                         aria-expanded="@isExpanded" data-testid="transaction-group-toggle-@group.Name"
                                         @onclick="() => ToggleGroupExpanded(group.Id)">
                                     @(isExpanded ? "▾" : "▸") @group.Name
                                 </button>
-                                <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle ms-1" data-testid="transaction-group-item-count">@group.ItemCount items</span>
+                                <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle ms-1 text-wrap" data-testid="transaction-group-item-count">@group.ItemCount items</span>
                             </td>
                             <td>
                                 @if (!string.IsNullOrEmpty(group.EffectiveCategoryName))
@@ -280,7 +280,7 @@ else
                             <td class="@(group.NetAmount >= 0 ? "text-danger" : "text-warning-emphasis") text-end font-monospace fw-semibold" data-testid="transaction-group-net">
                                 @FormatGroupNet(group.NetAmount)
                             </td>
-                            <td>@group.Notes</td>
+                            <td class="tx-notes">@group.Notes</td>
                             <td>
                                 <a class="btn btn-sm btn-outline-secondary" href="transaction-groups" title="Manage transaction groups">Manage</a>
                             </td>
@@ -412,11 +412,11 @@ else
                                 <input type="checkbox" class="form-check-input" checked="@_selectedIds.Contains(transaction.Id)" @onchange="e => ToggleSelection(transaction.Id, e)" />
                             </td>
                             <td class="@(rowClass is null ? "" : "ps-4")">@transaction.Date.ToString("yyyy-MM-dd")</td>
-                            <td>
+                            <td class="tx-description">
                                 @transaction.Description
                                 @if (rowClass is null && transaction.TransactionGroupId is { } memberGroupId)
                                 {
-                                    <button type="button" class="badge bg-info-subtle text-info-emphasis border border-info-subtle ms-1"
+                                    <button type="button" class="badge bg-info-subtle text-info-emphasis border border-info-subtle ms-1 text-wrap text-start"
                                             title="Show this transaction group" data-testid="transaction-group-badge"
                                             @onclick="() => FilterToTransactionGroupAsync(memberGroupId)">@transaction.TransactionGroupName</button>
                                 }
@@ -445,7 +445,7 @@ else
                             <td class="@GetAmountClass(transaction.Type) text-end font-monospace">
                                 @FormatCurrency(transaction.Amount, transaction.Type)
                             </td>
-                            <td>@transaction.Notes</td>
+                            <td class="tx-notes">@transaction.Notes</td>
                             <td>
                                 <div class="d-flex gap-1">
                                     <button type="button" class="btn btn-sm btn-outline-primary" title="Edit" @onclick="() => StartRowEdit(transaction)">Edit</button>
