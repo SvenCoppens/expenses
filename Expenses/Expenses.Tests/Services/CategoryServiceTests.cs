@@ -1,4 +1,5 @@
 using Expenses.Common;
+using Expenses.Data;
 using Expenses.Models.DTOs;
 using Expenses.Models.Entities;
 using Expenses.Models.Enums;
@@ -735,6 +736,126 @@ public sealed class CategoryServiceTests : IClassFixture<SqliteTestDbFixture>
             var exists = await verifyContext.Categories.AnyAsync(c => c.Id == categoryId);
             exists.Should().BeTrue();
         }
+    }
+
+    #endregion
+
+    #region Move Subcategory Tests
+
+    private sealed record MoveSeed(string UserId, Category Food, Category Frieten, Category Groceries, Category FastFood);
+
+    /// <summary>Food (Frieten, Groceries) and FastFood (Burgers); transactions and rules on Food/Frieten and Food/Groceries.</summary>
+    private async Task<MoveSeed> SeedMoveScenarioAsync()
+    {
+        var userId = CreateUserId();
+        var food = new Category { UserId = userId, Name = "Food", DisplayOrder = 1 };
+        var frieten = new Category { UserId = userId, Name = "Frieten", ParentCategoryId = food.Id, DisplayOrder = 1 };
+        var groceries = new Category { UserId = userId, Name = "Groceries", ParentCategoryId = food.Id, DisplayOrder = 2 };
+        var fastFood = new Category { UserId = userId, Name = "FastFood", DisplayOrder = 2 };
+        var burgers = new Category { UserId = userId, Name = "Burgers", ParentCategoryId = fastFood.Id, DisplayOrder = 4 };
+
+        await using var ctx = await _fixture.Factory.CreateDbContextAsync();
+        ctx.Users.Add(new ApplicationUser { Id = userId, UserName = userId, Email = $"{userId}@test.local" });
+        ctx.Categories.AddRange(food, frieten, groceries, fastFood, burgers);
+        ctx.Transactions.AddRange(
+            new Transaction { UserId = userId, Date = new DateOnly(2026, 12, 1), Amount = 6.50m, Description = "Frituur 1", Type = TransactionType.Expense, CategoryId = food.Id, SubcategoryId = frieten.Id },
+            new Transaction { UserId = userId, Date = new DateOnly(2026, 12, 2), Amount = 7.20m, Description = "Frituur 2", Type = TransactionType.Expense, CategoryId = food.Id, SubcategoryId = frieten.Id },
+            new Transaction { UserId = userId, Date = new DateOnly(2026, 12, 3), Amount = 40m, Description = "Colruyt", Type = TransactionType.Expense, CategoryId = food.Id, SubcategoryId = groceries.Id },
+            new Transaction { UserId = userId, Date = new DateOnly(2026, 12, 4), Amount = 12m, Description = "Food only", Type = TransactionType.Expense, CategoryId = food.Id });
+        ctx.CategoryRules.AddRange(
+            new CategoryRule { UserId = userId, Name = "Frituur", Priority = 1, Pattern = "Frituur", CategoryId = food.Id, SubcategoryId = frieten.Id },
+            new CategoryRule { UserId = userId, Name = "Colruyt", Priority = 2, Pattern = "Colruyt", CategoryId = food.Id, SubcategoryId = groceries.Id });
+        await ctx.SaveChangesAsync();
+
+        return new MoveSeed(userId, food, frieten, groceries, fastFood);
+    }
+
+    [Fact]
+    public async Task MoveSubcategoryAsync_MovesSubcategoryWithItsTransactionsAndRules()
+    {
+        // Arrange
+        var seed = await SeedMoveScenarioAsync();
+        var sut = CreateSut();
+
+        // Act
+        var result = await sut.MoveSubcategoryAsync(seed.UserId, seed.Frieten.Id, seed.FastFood.Id);
+
+        // Assert
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+        result.Value!.TransactionsMoved.Should().Be(2);
+        result.Value.RulesMoved.Should().Be(1);
+        result.Value.OldParentName.Should().Be("Food");
+        result.Value.NewParentName.Should().Be("FastFood");
+        result.Value.Subcategory.ParentCategoryId.Should().Be(seed.FastFood.Id);
+
+        await using var verify = await _fixture.Factory.CreateDbContextAsync();
+        var frieten = await verify.Categories.AsNoTracking().SingleAsync(c => c.Id == seed.Frieten.Id);
+        frieten.ParentCategoryId.Should().Be(seed.FastFood.Id);
+        frieten.DisplayOrder.Should().Be(5, "it is placed after the existing subcategories of the new parent");
+
+        var transactions = await verify.Transactions.AsNoTracking().Where(t => t.UserId == seed.UserId).ToListAsync();
+        transactions.Where(t => t.SubcategoryId == seed.Frieten.Id)
+            .Should().HaveCount(2).And.OnlyContain(t => t.CategoryId == seed.FastFood.Id);
+        transactions.Single(t => t.Description == "Colruyt").CategoryId.Should().Be(seed.Food.Id, "other subcategories are untouched");
+        transactions.Single(t => t.Description == "Food only").CategoryId.Should().Be(seed.Food.Id);
+
+        var rules = await verify.CategoryRules.AsNoTracking().Where(r => r.UserId == seed.UserId).ToListAsync();
+        rules.Single(r => r.Name == "Frituur").CategoryId.Should().Be(seed.FastFood.Id);
+        rules.Single(r => r.Name == "Frituur").SubcategoryId.Should().Be(seed.Frieten.Id);
+        rules.Single(r => r.Name == "Colruyt").CategoryId.Should().Be(seed.Food.Id);
+    }
+
+    [Fact]
+    public async Task MoveSubcategoryAsync_WhenTargetHasSubcategoryWithSameName_FailsAndChangesNothing()
+    {
+        // Arrange
+        var seed = await SeedMoveScenarioAsync();
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.Categories.Add(new Category { UserId = seed.UserId, Name = "frieten", ParentCategoryId = seed.FastFood.Id });
+            await ctx.SaveChangesAsync();
+        }
+
+        // Act
+        var result = await CreateSut().MoveSubcategoryAsync(seed.UserId, seed.Frieten.Id, seed.FastFood.Id);
+
+        // Assert
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be("DUPLICATE_NAME");
+
+        await using var verify = await _fixture.Factory.CreateDbContextAsync();
+        (await verify.Categories.AsNoTracking().SingleAsync(c => c.Id == seed.Frieten.Id)).ParentCategoryId.Should().Be(seed.Food.Id);
+        (await verify.Transactions.AsNoTracking().Where(t => t.SubcategoryId == seed.Frieten.Id).Select(t => t.CategoryId).ToListAsync())
+            .Should().OnlyContain(id => id == seed.Food.Id);
+    }
+
+    [Fact]
+    public async Task MoveSubcategoryAsync_InvalidRequests_ReturnFailure()
+    {
+        // Arrange
+        var seed = await SeedMoveScenarioAsync();
+        var sut = CreateSut();
+
+        // Act & Assert
+        (await sut.MoveSubcategoryAsync(seed.UserId, seed.Food.Id, seed.FastFood.Id)).ErrorCode.Should().Be("NOT_A_SUBCATEGORY");
+        (await sut.MoveSubcategoryAsync(seed.UserId, seed.Frieten.Id, seed.Groceries.Id)).ErrorCode.Should().Be("MAX_DEPTH_EXCEEDED");
+        (await sut.MoveSubcategoryAsync(seed.UserId, seed.Frieten.Id, seed.Food.Id)).ErrorCode.Should().Be("SAME_PARENT");
+        (await sut.MoveSubcategoryAsync(seed.UserId, seed.Frieten.Id, Guid.NewGuid())).ErrorCode.Should().Be("PARENT_NOT_FOUND");
+        (await sut.MoveSubcategoryAsync(seed.UserId, Guid.NewGuid(), seed.FastFood.Id)).ErrorCode.Should().Be("CATEGORY_NOT_FOUND");
+    }
+
+    [Fact]
+    public async Task MoveSubcategoryAsync_OtherUsersCategories_AreNotFound()
+    {
+        // Arrange
+        var seed = await SeedMoveScenarioAsync();
+
+        // Act
+        var result = await CreateSut().MoveSubcategoryAsync(CreateUserId(), seed.Frieten.Id, seed.FastFood.Id);
+
+        // Assert
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be("CATEGORY_NOT_FOUND");
     }
 
     #endregion

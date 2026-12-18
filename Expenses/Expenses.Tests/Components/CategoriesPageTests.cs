@@ -441,4 +441,79 @@ public sealed class CategoriesPageTests : BunitTestContext
         Validator.TryValidateObject(model, validationContext, validationResults, validateAllProperties: true);
         return validationResults;
     }
+
+    private (CategoryDto Food, CategoryDto Frieten, CategoryDto FastFood) ArrangeMoveScenario()
+    {
+        var foodId = Guid.NewGuid();
+        var frieten = new CategoryDto(Guid.NewGuid(), "Frieten", foodId, null, null, 1, []);
+        var food = new CategoryDto(foodId, "Food", null, "#059669", null, 1, [frieten]);
+        var fastFood = new CategoryDto(Guid.NewGuid(), "FastFood", null, "#F59E0B", null, 2, []);
+
+        MockCategoryService.GetCategoriesAsync(DefaultUserId, Arg.Any<CancellationToken>())
+            .Returns(Result<IReadOnlyList<CategoryDto>>.Success([food, fastFood]));
+
+        return (food, frieten, fastFood);
+    }
+
+    [Fact]
+    public void Categories_MoveDialog_OffersOtherMainCategoriesOnly()
+    {
+        // Arrange
+        ArrangeMoveScenario();
+        var cut = RenderComponent<Categories>();
+
+        // Act
+        cut.Find("[data-testid='move-subcategory-Frieten']").Click();
+
+        // Assert
+        var options = cut.FindAll("#move-target-select option").Select(o => o.TextContent.Trim()).ToList();
+        options.Should().Contain("FastFood").And.NotContain("Food");
+        cut.Find("[data-testid='move-subcategory-confirm']").HasAttribute("disabled").Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Categories_MoveSubcategory_CallsServiceAndShowsSummary()
+    {
+        // Arrange
+        var (_, frieten, fastFood) = ArrangeMoveScenario();
+        MockCategoryService.MoveSubcategoryAsync(DefaultUserId, frieten.Id, fastFood.Id, Arg.Any<CancellationToken>())
+            .Returns(Result<MoveSubcategoryResult>.Success(new MoveSubcategoryResult(
+                frieten with { ParentCategoryId = fastFood.Id }, "Food", "FastFood", TransactionsMoved: 14, RulesMoved: 2)));
+
+        var cut = RenderComponent<Categories>();
+        cut.Find("[data-testid='move-subcategory-Frieten']").Click();
+
+        // Act
+        cut.Find("#move-target-select").Change(fastFood.Id.ToString());
+        await cut.Find("[data-testid='move-subcategory-confirm']").ClickAsync(new());
+
+        // Assert
+        await MockCategoryService.Received(1).MoveSubcategoryAsync(DefaultUserId, frieten.Id, fastFood.Id, Arg.Any<CancellationToken>());
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find("[data-testid='categories-success']").TextContent
+                .Should().Contain("Moved 'Frieten' from Food to FastFood: 14 transactions and 2 rules updated.");
+            cut.FindAll("[data-testid='move-subcategory-dialog']").Should().BeEmpty();
+        });
+    }
+
+    [Fact]
+    public async Task Categories_MoveSubcategoryFailure_ShowsError()
+    {
+        // Arrange
+        var (_, frieten, fastFood) = ArrangeMoveScenario();
+        MockCategoryService.MoveSubcategoryAsync(DefaultUserId, frieten.Id, fastFood.Id, Arg.Any<CancellationToken>())
+            .Returns(Result<MoveSubcategoryResult>.Failure("'FastFood' already has a subcategory named 'Frieten'.", "DUPLICATE_NAME"));
+
+        var cut = RenderComponent<Categories>();
+        cut.Find("[data-testid='move-subcategory-Frieten']").Click();
+
+        // Act
+        cut.Find("#move-target-select").Change(fastFood.Id.ToString());
+        await cut.Find("[data-testid='move-subcategory-confirm']").ClickAsync(new());
+
+        // Assert
+        cut.WaitForAssertion(() =>
+            cut.Find(".alert-danger").TextContent.Should().Contain("already has a subcategory named 'Frieten'"));
+    }
 }

@@ -35,6 +35,14 @@
     </div>
 }
 
+@if (!string.IsNullOrEmpty(_successMessage))
+{
+    <div class="alert alert-success alert-dismissible fade show" role="status" data-testid="categories-success">
+        <span>@_successMessage</span>
+        <button type="button" class="btn-close" aria-label="Close" @onclick="() => _successMessage = null"></button>
+    </div>
+}
+
 @if (_isLoading)
 {
     <div class="d-flex justify-content-center my-4">
@@ -91,6 +99,14 @@ else
                                     <span class="color-badge rounded-circle d-inline-block small" style="width: 12px; height: 12px; background-color: @(sub.ColorCode ?? parent.ColorCode ?? "#6c757d");"></span>
                                     <span>@sub.Name</span>
                                     <button type="button" class="btn btn-link btn-xs text-primary p-0 ms-1" title="Edit" @onclick="() => OpenEditModal(sub, parent.Name)">✎</button>
+                                    @if (_categories.Count > 1)
+                                    {
+                                        <button type="button"
+                                                class="btn btn-link btn-xs text-secondary p-0 ms-1"
+                                                title="Move to another category"
+                                                data-testid="move-subcategory-@sub.Name"
+                                                @onclick="() => OpenMoveModal(sub, parent)">⇄</button>
+                                    }
                                     <button type="button" class="btn btn-link btn-xs text-danger p-0 ms-1" title="Delete" @onclick="() => ConfirmDelete(sub.Id, sub.Name)">✕</button>
                                 </div>
                             }
@@ -99,6 +115,44 @@ else
                 </div>
             </div>
         }
+    </div>
+}
+
+@if (_moveSubcategory is not null && _moveCurrentParent is not null)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" style="background-color: rgba(0,0,0,0.5);" data-testid="move-subcategory-dialog">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Move "@_moveSubcategory.Name"</h5>
+                    <button type="button" class="btn-close" aria-label="Close" @onclick="CloseMoveModal" disabled="@_isMoving"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-muted">
+                        Currently under <strong>@_moveCurrentParent.Name</strong>. All transactions and category rules that use
+                        <strong>@_moveSubcategory.Name</strong> move with it.
+                    </p>
+                    <label class="form-label" for="move-target-select">Move to</label>
+                    <select id="move-target-select" class="form-select" @bind="_moveTargetId" disabled="@_isMoving">
+                        <option value="">Choose a main category...</option>
+                        @foreach (var target in _categories.Where(c => c.Id != _moveCurrentParent.Id))
+                        {
+                            <option value="@target.Id">@target.Name</option>
+                        }
+                    </select>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" @onclick="CloseMoveModal" disabled="@_isMoving">Cancel</button>
+                    <button type="button"
+                            class="btn btn-primary"
+                            data-testid="move-subcategory-confirm"
+                            disabled="@(!_moveTargetId.HasValue || _isMoving)"
+                            @onclick="ExecuteMoveAsync">
+                        @(_isMoving ? "Moving..." : "Move")
+                    </button>
+                </div>
+            </div>
+        </div>
     </div>
 }
 
@@ -118,6 +172,62 @@ else
     private ConfirmDialog? _confirmDialog;
 
     private Guid? _categoryToDeleteId;
+
+    private string? _successMessage;
+    private CategoryDto? _moveSubcategory;
+    private CategoryDto? _moveCurrentParent;
+    private Guid? _moveTargetId;
+    private bool _isMoving;
+
+    private void OpenMoveModal(CategoryDto subcategory, CategoryDto currentParent)
+    {
+        _errorMessage = null;
+        _successMessage = null;
+        _moveSubcategory = subcategory;
+        _moveCurrentParent = currentParent;
+        _moveTargetId = null;
+    }
+
+    private void CloseMoveModal()
+    {
+        _moveSubcategory = null;
+        _moveCurrentParent = null;
+        _moveTargetId = null;
+    }
+
+    private async Task ExecuteMoveAsync()
+    {
+        if (string.IsNullOrEmpty(_userId) || _moveSubcategory is null || !_moveTargetId.HasValue)
+        {
+            return;
+        }
+
+        _isMoving = true;
+        try
+        {
+            var result = await CategoryService.MoveSubcategoryAsync(_userId, _moveSubcategory.Id, _moveTargetId.Value);
+            if (result.IsSuccess && result.Value is not null)
+            {
+                var r = result.Value;
+                _errorMessage = null;
+                _successMessage =
+                    $"Moved '{r.Subcategory.Name}' from {r.OldParentName} to {r.NewParentName}: " +
+                    $"{r.TransactionsMoved} {(r.TransactionsMoved == 1 ? "transaction" : "transactions")} and " +
+                    $"{r.RulesMoved} {(r.RulesMoved == 1 ? "rule" : "rules")} updated.";
+                CloseMoveModal();
+                await LoadCategoriesAsync();
+            }
+            else
+            {
+                _errorMessage = result.ErrorMessage ?? "Failed to move the subcategory.";
+                CloseMoveModal();
+            }
+        }
+        finally
+        {
+            _isMoving = false;
+        }
+    }
 
     protected override async Task OnInitializedAsync()
     {

@@ -310,6 +310,121 @@ public partial class CategoryService(
         }
     }
 
+    public async Task<Result<MoveSubcategoryResult>> MoveSubcategoryAsync(
+        string userId,
+        Guid subcategoryId,
+        Guid newParentCategoryId,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(userId))
+        {
+            return Result<MoveSubcategoryResult>.Failure("User ID cannot be empty.", "INVALID_USER_ID");
+        }
+
+        try
+        {
+            await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
+
+            var involvedCategories = await context.Categories
+                .Where(c => c.UserId == userId && (c.Id == subcategoryId || c.Id == newParentCategoryId))
+                .ToListAsync(cancellationToken);
+
+            var subcategory = involvedCategories.FirstOrDefault(c => c.Id == subcategoryId);
+            if (subcategory is null)
+            {
+                return Result<MoveSubcategoryResult>.Failure("Subcategory not found.", "CATEGORY_NOT_FOUND");
+            }
+
+            if (!subcategory.ParentCategoryId.HasValue)
+            {
+                return Result<MoveSubcategoryResult>.Failure(
+                    "Only subcategories can be moved to another main category.", "NOT_A_SUBCATEGORY");
+            }
+
+            var newParent = involvedCategories.FirstOrDefault(c => c.Id == newParentCategoryId);
+            if (newParent is null)
+            {
+                return Result<MoveSubcategoryResult>.Failure("Target category not found.", "PARENT_NOT_FOUND");
+            }
+
+            if (newParent.ParentCategoryId.HasValue)
+            {
+                return Result<MoveSubcategoryResult>.Failure(
+                    "A subcategory can only be moved under a main category.", "MAX_DEPTH_EXCEEDED");
+            }
+
+            var oldParentId = subcategory.ParentCategoryId.Value;
+            if (oldParentId == newParent.Id)
+            {
+                return Result<MoveSubcategoryResult>.Failure(
+                    $"'{subcategory.Name}' is already under '{newParent.Name}'.", "SAME_PARENT");
+            }
+
+            var targetSiblings = await context.Categories
+                .AsNoTracking()
+                .Where(c => c.UserId == userId && c.ParentCategoryId == newParent.Id)
+                .Select(c => new { c.Name, c.DisplayOrder })
+                .ToListAsync(cancellationToken);
+
+            if (targetSiblings.Any(s => string.Equals(s.Name.Trim(), subcategory.Name.Trim(), StringComparison.OrdinalIgnoreCase)))
+            {
+                return Result<MoveSubcategoryResult>.Failure(
+                    $"'{newParent.Name}' already has a subcategory named '{subcategory.Name}'.", "DUPLICATE_NAME");
+            }
+
+            var oldParentName = await context.Categories
+                .AsNoTracking()
+                .Where(c => c.Id == oldParentId)
+                .Select(c => c.Name)
+                .FirstOrDefaultAsync(cancellationToken) ?? string.Empty;
+
+            // Transactions and rules store the main category next to the subcategory, so both must follow the move.
+            var transactions = await context.Transactions
+                .Where(t => t.UserId == userId && t.SubcategoryId == subcategory.Id)
+                .ToListAsync(cancellationToken);
+
+            var rules = await context.CategoryRules
+                .Where(r => r.UserId == userId && r.SubcategoryId == subcategory.Id)
+                .ToListAsync(cancellationToken);
+
+            subcategory.ParentCategoryId = newParent.Id;
+            subcategory.DisplayOrder = targetSiblings.Select(s => s.DisplayOrder).DefaultIfEmpty(0).Max() + 1;
+
+            foreach (var transaction in transactions)
+            {
+                transaction.CategoryId = newParent.Id;
+            }
+
+            foreach (var rule in rules)
+            {
+                rule.CategoryId = newParent.Id;
+            }
+
+            // One SaveChanges call => one database transaction: the move is all-or-nothing.
+            await context.SaveChangesAsync(cancellationToken);
+
+            logger.LogInformation(
+                "Moved subcategory {CategoryId} from {OldParentId} to {NewParentId} for user {UserId}: {TransactionCount} transactions, {RuleCount} rules updated",
+                subcategory.Id, oldParentId, newParent.Id, userId, transactions.Count, rules.Count);
+
+            return Result<MoveSubcategoryResult>.Success(new MoveSubcategoryResult(
+                MapToDto(subcategory),
+                oldParentName,
+                newParent.Name,
+                transactions.Count,
+                rules.Count));
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to move subcategory {CategoryId} for user {UserId}", subcategoryId, userId);
+            return Result<MoveSubcategoryResult>.Failure("An error occurred while moving the subcategory.", "DATABASE_ERROR");
+        }
+    }
+
     private static CategoryDto MapToDto(Category category) =>
         new(
             category.Id,

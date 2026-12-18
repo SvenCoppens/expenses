@@ -18,6 +18,14 @@ public sealed record CreateCategoryRequest(
     int DisplayOrder = 0
 );
 
+public sealed record MoveSubcategoryResult(
+    CategoryDto Subcategory,
+    string OldParentName,
+    string NewParentName,
+    int TransactionsMoved,
+    int RulesMoved
+);
+
 public sealed record UpdateCategoryRequest(
     string Name,
     Guid? ParentCategoryId = null,

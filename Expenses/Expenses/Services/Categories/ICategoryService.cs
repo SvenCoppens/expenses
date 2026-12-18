@@ -25,6 +25,16 @@ public interface ICategoryService
         UpdateCategoryRequest request,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Moves a subcategory under another main category and re-points every transaction and category rule
+    /// that uses it, so they follow the subcategory. All changes are saved together.
+    /// </summary>
+    Task<Result<MoveSubcategoryResult>> MoveSubcategoryAsync(
+        string userId,
+        Guid subcategoryId,
+        Guid newParentCategoryId,
+        CancellationToken cancellationToken = default);
+
     Task<Result> DeleteCategoryAsync(
         string userId,
         Guid id,
