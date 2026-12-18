@@ -180,13 +180,13 @@ public class JsonTransactionParserTests
         first.Amount.Should().Be(5.10m);
         first.Description.Should().Be("Description");
         first.Type.Should().Be(TransactionType.Expense);
-        first.CategoryName.Should().Be("CASH");
+        first.CategoryName.Should().BeNull("the bank's own category (CASH) is not one of the user's categories");
         first.Notes.Should().Be("Comment");
 
         var second = parsed.Transactions[1];
         second.Type.Should().Be(TransactionType.Income);
         second.Amount.Should().Be(1250.00m);
-        second.CategoryName.Should().Be("INCOME");
+        second.CategoryName.Should().BeNull();
     }
 
     [Fact]

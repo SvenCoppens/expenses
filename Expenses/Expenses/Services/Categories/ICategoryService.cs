@@ -50,4 +50,13 @@ public interface ICategoryService
         string userId,
         Guid id,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Deletes a category (and its subcategories) that is still in use: affected transactions lose that
+    /// category (deleting a subcategory keeps their main category). Rules for a deleted main category are removed.
+    /// </summary>
+    Task<Result<DeleteCategoryResult>> DeleteCategoryAndUncategorizeAsync(
+        string userId,
+        Guid id,
+        CancellationToken cancellationToken = default);
 }

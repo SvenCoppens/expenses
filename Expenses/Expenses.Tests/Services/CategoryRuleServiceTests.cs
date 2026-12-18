@@ -84,7 +84,7 @@ public class CategoryRuleServiceTests : IClassFixture<SqliteTestDbFixture>
     }
 
     [Fact]
-    public async Task ApplyRulesToExistingTransactionsAsync_UpdatesUncategorizedAndCashOnly()
+    public async Task ApplyRulesToExistingTransactionsAsync_UpdatesUncategorizedOnly_EvenCategoryNamedCashIsLeftAlone()
     {
         // Arrange
         var userId = "rule-apply-" + Guid.NewGuid();
@@ -148,7 +148,7 @@ public class CategoryRuleServiceTests : IClassFixture<SqliteTestDbFixture>
 
         // Assert
         applyResult.IsSuccess.Should().BeTrue();
-        applyResult.Value.Should().Be(2);
+        applyResult.Value.Should().Be(1);
 
         await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
         {
@@ -157,7 +157,7 @@ public class CategoryRuleServiceTests : IClassFixture<SqliteTestDbFixture>
                 .OrderBy(t => t.Date)
                 .ToListAsync();
 
-            txs[0].CategoryId.Should().Be(foodCat.Id);
+            txs[0].CategoryId.Should().Be(cashCat.Id, "a category called CASH is no longer treated as uncategorized");
             txs[1].CategoryId.Should().Be(salaryCat.Id);
             txs[2].CategoryId.Should().Be(salaryCat.Id);
         }

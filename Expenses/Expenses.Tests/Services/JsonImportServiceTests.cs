@@ -259,16 +259,16 @@ public class JsonImportServiceTests : IClassFixture<SqliteTestDbFixture>
 
         const string json = """
             [
-              { "date": "2026-11-27", "amount": 42.50, "description": "BCMC COLRUYT", "category": "CASH" },
-              { "date": "2026-11-27", "amount": 10.99, "description": "Monthly sub", "recipient": "Spotify AB", "category": "CASH" },
-              { "date": "2026-11-27", "amount": 5.00, "description": "Unknown Corner Shop", "category": "CASH" }
+              { "date": "2026-11-27", "amount": 42.50, "description": "BCMC COLRUYT", "category": "CASH", "isIncoming": false },
+              { "date": "2026-11-27", "amount": 10.99, "description": "Monthly sub", "recipient": "Spotify AB", "category": "CASH", "isIncoming": false },
+              { "date": "2026-11-27", "amount": 5.00, "description": "Unknown Corner Shop", "category": "CASH", "isIncoming": false }
             ]
             """;
 
         var service = CreateService();
 
         // Act
-        var result = await service.PreviewImportAsync(userId, json, ignoreRawCategories: true);
+        var result = await service.PreviewImportAsync(userId, json);
 
         // Assert
         result.IsSuccess.Should().BeTrue();

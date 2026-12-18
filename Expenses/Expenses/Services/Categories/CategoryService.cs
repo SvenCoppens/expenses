@@ -286,14 +286,16 @@ public partial class CategoryService(
             var allCategoryIds = new List<Guid> { id };
             allCategoryIds.AddRange(category.Subcategories.Select(s => s.Id));
 
-            var hasTransactions = await context.Transactions
-                .AnyAsync(t => (t.CategoryId.HasValue && allCategoryIds.Contains(t.CategoryId.Value)) ||
-                               (t.SubcategoryId.HasValue && allCategoryIds.Contains(t.SubcategoryId.Value)),
-                          cancellationToken);
+            var transactionCount = await context.Transactions
+                .CountAsync(t => (t.CategoryId.HasValue && allCategoryIds.Contains(t.CategoryId.Value)) ||
+                                 (t.SubcategoryId.HasValue && allCategoryIds.Contains(t.SubcategoryId.Value)),
+                            cancellationToken);
 
-            if (hasTransactions)
+            if (transactionCount > 0)
             {
-                return Result.Failure("Cannot delete category with associated transactions.", "CATEGORY_IN_USE");
+                return Result.Failure(
+                    $"'{category.Name}' is used by {transactionCount} transaction(s).",
+                    "CATEGORY_IN_USE");
             }
 
             context.Categories.Remove(category);
@@ -307,6 +309,75 @@ public partial class CategoryService(
         {
             logger.LogError(ex, "Failed to delete category {CategoryId} for user {UserId}", id, userId);
             return Result.Failure("An error occurred while deleting the category.", "DATABASE_ERROR");
+        }
+    }
+
+    public async Task<Result<DeleteCategoryResult>> DeleteCategoryAndUncategorizeAsync(
+        string userId,
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(userId))
+        {
+            return Result<DeleteCategoryResult>.Failure("User ID cannot be empty.", "INVALID_USER_ID");
+        }
+
+        try
+        {
+            await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
+
+            var category = await context.Categories
+                .Include(c => c.Subcategories)
+                .FirstOrDefaultAsync(c => c.Id == id && c.UserId == userId, cancellationToken);
+
+            if (category is null)
+            {
+                return Result<DeleteCategoryResult>.Failure("Category not found.", "CATEGORY_NOT_FOUND");
+            }
+
+            var allCategoryIds = new List<Guid> { id };
+            allCategoryIds.AddRange(category.Subcategories.Select(s => s.Id));
+
+            var transactions = await context.Transactions
+                .Where(t => t.UserId == userId &&
+                            ((t.CategoryId.HasValue && allCategoryIds.Contains(t.CategoryId.Value)) ||
+                             (t.SubcategoryId.HasValue && allCategoryIds.Contains(t.SubcategoryId.Value))))
+                .ToListAsync(cancellationToken);
+
+            foreach (var transaction in transactions)
+            {
+                if (transaction.CategoryId.HasValue && allCategoryIds.Contains(transaction.CategoryId.Value))
+                {
+                    // The main category goes away: the transaction becomes fully uncategorized.
+                    transaction.CategoryId = null;
+                    transaction.SubcategoryId = null;
+                }
+                else
+                {
+                    // Only the subcategory goes away: keep the main category.
+                    transaction.SubcategoryId = null;
+                }
+            }
+
+            // Rules pointing at a deleted main category are removed by cascade; rules pointing at a deleted
+            // subcategory keep their main category (SubcategoryId is set to null by the database).
+            var rulesDeleted = await context.CategoryRules
+                .CountAsync(r => r.UserId == userId && allCategoryIds.Contains(r.CategoryId), cancellationToken);
+
+            context.Categories.Remove(category);
+            await context.SaveChangesAsync(cancellationToken);
+
+            logger.LogInformation(
+                "Deleted category {CategoryId} for user {UserId}; {TransactionCount} transactions uncategorized, {RuleCount} rules removed",
+                id, userId, transactions.Count, rulesDeleted);
+
+            return Result<DeleteCategoryResult>.Success(
+                new DeleteCategoryResult(category.Name, transactions.Count, rulesDeleted));
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to delete category {CategoryId} for user {UserId}", id, userId);
+            return Result<DeleteCategoryResult>.Failure("An error occurred while deleting the category.", "DATABASE_ERROR");
         }
     }
 

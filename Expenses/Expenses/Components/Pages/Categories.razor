@@ -188,6 +188,7 @@ else
 
 <CategoryDialog @ref="_categoryDialog" OnSave="HandleCategorySaved" />
 <ConfirmDialog @ref="_confirmDialog" OnConfirmed="ExecuteDeleteAsync" OnCancel="CancelDelete" />
+<ConfirmDialog @ref="_confirmUncategorizeDialog" OnConfirmed="ExecuteDeleteAndUncategorizeAsync" OnCancel="CancelDelete" />
 
 @code {
     [CascadingParameter]
@@ -200,8 +201,10 @@ else
 
     private CategoryDialog? _categoryDialog;
     private ConfirmDialog? _confirmDialog;
+    private ConfirmDialog? _confirmUncategorizeDialog;
 
     private Guid? _categoryToDeleteId;
+    private string? _categoryToDeleteName;
 
     private string? _successMessage;
     // The category being moved; _moveCurrentParent is null when it is a main category.
@@ -412,12 +415,14 @@ else
     private void ConfirmDelete(Guid categoryId, string categoryName)
     {
         _categoryToDeleteId = categoryId;
+        _categoryToDeleteName = categoryName;
         _confirmDialog?.Show("Confirm Delete", $"Are you sure you want to delete category {categoryName}?", "Delete");
     }
 
     private void CancelDelete()
     {
         _categoryToDeleteId = null;
+        _categoryToDeleteName = null;
     }
 
     private async Task ExecuteDeleteAsync()
@@ -428,25 +433,61 @@ else
         }
 
         var categoryId = _categoryToDeleteId.Value;
-        _categoryToDeleteId = null;
+        _successMessage = null;
 
         var result = await CategoryService.DeleteCategoryAsync(_userId, categoryId);
         if (!result.IsSuccess)
         {
             if (result.ErrorCode == "CATEGORY_IN_USE")
             {
-                _errorMessage = "Cannot delete category because it is currently assigned to existing transactions. Please reassign those transactions before deleting.";
+                // Keep the pending id so the second confirmation can act on it.
+                var isSubcategory = _categories.Any(c => c.Subcategories?.Any(s => s.Id == categoryId) == true);
+                var consequence = isSubcategory
+                    ? "They keep their main category but lose this subcategory. Rules for it keep their main category."
+                    : "They become uncategorized, and the rules that assign this category are deleted.";
+                _errorMessage = null;
+                _confirmUncategorizeDialog?.Show(
+                    "Category in use",
+                    $"{result.ErrorMessage} Delete '{_categoryToDeleteName}' anyway? {consequence}",
+                    "Delete and uncategorize");
+                return;
             }
-            else
-            {
-                _errorMessage = result.ErrorMessage;
-            }
+
+            _errorMessage = result.ErrorMessage;
         }
         else
         {
             _errorMessage = null;
             RemoveCategoryFromLocalState(categoryId);
         }
+
+        _categoryToDeleteId = null;
+        _categoryToDeleteName = null;
+    }
+
+    private async Task ExecuteDeleteAndUncategorizeAsync()
+    {
+        if (string.IsNullOrEmpty(_userId) || !_categoryToDeleteId.HasValue)
+        {
+            return;
+        }
+
+        var categoryId = _categoryToDeleteId.Value;
+        _categoryToDeleteId = null;
+        _categoryToDeleteName = null;
+
+        var result = await CategoryService.DeleteCategoryAndUncategorizeAsync(_userId, categoryId);
+        if (!result.IsSuccess || result.Value is null)
+        {
+            _errorMessage = result.ErrorMessage ?? "Failed to delete the category.";
+            return;
+        }
+
+        var deleted = result.Value;
+        _errorMessage = null;
+        _successMessage = $"Deleted '{deleted.CategoryName}': {Pluralize(deleted.TransactionsUncategorized, "transaction")} updated" +
+                          (deleted.RulesDeleted > 0 ? $" and {Pluralize(deleted.RulesDeleted, "rule")} removed." : ".");
+        RemoveCategoryFromLocalState(categoryId);
     }
 
     private void RemoveCategoryFromLocalState(Guid categoryId)

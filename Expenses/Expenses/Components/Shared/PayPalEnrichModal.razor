@@ -52,9 +52,9 @@
                                    class="form-check-input"
                                    type="checkbox"
                                    disabled="@_isBusy"
-                                   @bind="_onlyRecategorizeUncategorizedOrCash" />
+                                   @bind="_onlyRecategorizeUncategorized" />
                             <label class="form-check-label" for="only-uncategorized-cash">
-                                Only overwrite categories on Uncategorized, <code>CASH</code>, or <code>Needs Review</code> transactions
+                                Only overwrite categories on Uncategorized or <code>Needs Review</code> transactions
                             </label>
                         </div>
 
@@ -211,7 +211,7 @@
     private bool _isBusy;
     private string? _errorMessage;
     private string _payload = string.Empty;
-    private bool _onlyRecategorizeUncategorizedOrCash = true;
+    private bool _onlyRecategorizeUncategorized = true;
     private PayPalEnrichPreviewResult? _preview;
     private HashSet<Guid> _selectedIds = [];
 
@@ -242,7 +242,7 @@
     private void ResetAll()
     {
         _payload = string.Empty;
-        _onlyRecategorizeUncategorizedOrCash = true;
+        _onlyRecategorizeUncategorized = true;
         ResetPreview();
     }
 
@@ -318,7 +318,7 @@
             var result = await PayPalEnrichmentService.PreviewEnrichmentAsync(
                 UserId,
                 _payload,
-                _onlyRecategorizeUncategorizedOrCash);
+                _onlyRecategorizeUncategorized);
 
             if (!result.IsSuccess || result.Value is null)
             {

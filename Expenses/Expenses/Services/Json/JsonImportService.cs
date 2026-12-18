@@ -20,7 +20,6 @@ public class JsonImportService(
     public async Task<Result<JsonImportPreviewResult>> PreviewImportAsync(
         string userId,
         string jsonPayload,
-        bool ignoreRawCategories = false,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(userId))
@@ -124,22 +123,6 @@ public class JsonImportService(
                         };
                         matchedRuleName = ruleMatch.RuleName;
                     }
-                    else if (ignoreRawCategories)
-                    {
-                        tx = tx with
-                        {
-                            CategoryName = null,
-                            SubcategoryName = null
-                        };
-                    }
-                }
-                else if (ignoreRawCategories)
-                {
-                    tx = tx with
-                    {
-                        CategoryName = null,
-                        SubcategoryName = null
-                    };
                 }
 
                 if (!string.IsNullOrWhiteSpace(tx.CategoryName) &&

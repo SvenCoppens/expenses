@@ -8,7 +8,7 @@ public interface IPayPalEnrichmentService
     Task<Result<PayPalEnrichPreviewResult>> PreviewEnrichmentAsync(
         string userId,
         string payPalPayload,
-        bool onlyRecategorizeUncategorizedOrCash = true,
+        bool onlyRecategorizeUncategorized = true,
         CancellationToken cancellationToken = default);
 
     Task<Result<PayPalEnrichApplyResult>> ApplyEnrichmentAsync(

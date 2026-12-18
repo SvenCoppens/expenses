@@ -18,7 +18,7 @@ public class PayPalEnrichmentService(
     public async Task<Result<PayPalEnrichPreviewResult>> PreviewEnrichmentAsync(
         string userId,
         string payPalPayload,
-        bool onlyRecategorizeUncategorizedOrCash = true,
+        bool onlyRecategorizeUncategorized = true,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(userId))
@@ -139,9 +139,8 @@ public class PayPalEnrichmentService(
                 string? proposedSubName = null;
                 string? matchedRuleName = null;
 
-                var canRecategorize = !onlyRecategorizeUncategorizedOrCash ||
+                var canRecategorize = !onlyRecategorizeUncategorized ||
                                       tx.CategoryId is null ||
-                                      string.Equals(tx.CategoryName, "CASH", StringComparison.OrdinalIgnoreCase) ||
                                       string.Equals(tx.CategoryName, "Needs Review", StringComparison.OrdinalIgnoreCase);
 
                 if (canRecategorize && rules.Count > 0)

@@ -37,7 +37,7 @@ public sealed class JsonTransactionParser : IJsonTransactionParser
                 CommentHandling = JsonCommentHandling.Skip
             });
 
-            if (!TryExtractTransactionsArray(document.RootElement, out var itemsElement))
+            if (!TryExtractTransactionsArray(document.RootElement, out var itemsElement, out var isBankApiPayload))
             {
                 return Task.FromResult(Result<JsonParseResult>.Failure(
                     "JSON root must be an array of transactions, an object containing 'transactions', or an object containing 'data.transactions'.",
@@ -87,8 +87,12 @@ public sealed class JsonTransactionParser : IJsonTransactionParser
                 }
 
                 var type = ResolveTransactionType(item);
-                var categoryName = GetOptionalString(item, "category", "categoryName");
-                var subcategoryName = GetOptionalString(item, "subcategory", "subcategoryName");
+
+                // The bank API's "category" (CASH, INCOME, ...) is the bank's own payment classification,
+                // not one of the user's categories, so it is never imported. Categories there come from rules.
+                var isBankItem = isBankApiPayload || IsBankApiItem(item);
+                var categoryName = isBankItem ? null : GetOptionalString(item, "category", "categoryName");
+                var subcategoryName = isBankItem ? null : GetOptionalString(item, "subcategory", "subcategoryName");
                 var notes = GetOptionalString(item, "notes") ??
                             (!string.Equals(comment, description, StringComparison.Ordinal) ? comment : null);
                 var recipient = GetOptionalRecipient(item);
@@ -115,8 +119,14 @@ public sealed class JsonTransactionParser : IJsonTransactionParser
         }
     }
 
-    private static bool TryExtractTransactionsArray(JsonElement root, out JsonElement transactionsArray)
+    private static bool IsBankApiItem(JsonElement item) =>
+        TryGetPropertyIgnoreCase(item, "isIncoming", out _) ||
+        TryGetPropertyIgnoreCase(item, "operationType", out _);
+
+    private static bool TryExtractTransactionsArray(JsonElement root, out JsonElement transactionsArray, out bool isBankApiPayload)
     {
+        isBankApiPayload = false;
+
         if (root.ValueKind == JsonValueKind.Array)
         {
             transactionsArray = root;
@@ -138,6 +148,7 @@ public sealed class JsonTransactionParser : IJsonTransactionParser
                 nestedArray.ValueKind == JsonValueKind.Array)
             {
                 transactionsArray = nestedArray;
+                isBankApiPayload = true;
                 return true;
             }
         }

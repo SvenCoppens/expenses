@@ -366,7 +366,7 @@ public sealed class ExpenseTrackerUiIntegrationTests : TestContext, IClassFixtur
     }
 
     [Fact]
-    public async Task CategoriesPage_WhenDeletingCategoryWithLinkedTransactions_DisplaysCategoryInUseErrorAndRetainsCategory()
+    public async Task CategoriesPage_WhenDeletingCategoryWithLinkedTransactions_AsksAgain_CancelKeepsIt_ConfirmUncategorizes()
     {
         // Arrange
         var userId = CreateUserId();
@@ -382,18 +382,31 @@ public sealed class ExpenseTrackerUiIntegrationTests : TestContext, IClassFixtur
 
         var cut = RenderComponent<Categories>();
 
-        // Act - Attempt to delete category in use
+        // Act 1 - Attempt to delete category in use, then cancel the second confirmation
         cut.Find("button.btn-outline-danger").Click();
         cut.Find(".confirm-dialog button.btn-danger").Click();
+        cut.Find(".confirm-dialog").TextContent.Should().Contain("is used by 1 transaction(s)");
+        cut.Find(".confirm-dialog button.btn-secondary").Click();
 
-        // Assert - Error banner rendered with expected spec message
-        cut.Find(".alert-danger").TextContent.Should().Contain(
-            "Cannot delete category because it is currently assigned to existing transactions. Please reassign those transactions before deleting.");
+        // Assert 1 - Category retained in SQLite database
+        await using (var context = await _fixture.CreateContextAsync())
+        {
+            (await context.Categories.AnyAsync(c => c.Id == cat.Id)).Should().BeTrue();
+        }
 
-        // Assert - Category retained in SQLite database
-        await using var context = await _fixture.CreateContextAsync();
-        var existsInDb = await context.Categories.AnyAsync(c => c.Id == cat.Id);
-        existsInDb.Should().BeTrue();
+        // Act 2 - Delete again and confirm "Delete and uncategorize"
+        cut.Find("button.btn-outline-danger").Click();
+        cut.Find(".confirm-dialog button.btn-danger").Click();
+        cut.Find(".confirm-dialog button.btn-danger").Click();
+
+        // Assert 2 - Category gone, transaction kept but uncategorized
+        cut.Find("[data-testid='categories-success']").TextContent.Should().Contain("Deleted 'Dining & Takeout'");
+        await using (var context = await _fixture.CreateContextAsync())
+        {
+            (await context.Categories.AnyAsync(c => c.Id == cat.Id)).Should().BeFalse();
+            var tx = await context.Transactions.SingleAsync(t => t.UserId == userId);
+            tx.CategoryId.Should().BeNull();
+        }
     }
 
     #endregion

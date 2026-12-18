@@ -34,6 +34,12 @@ public sealed record MoveMainCategoryResult(
     int RulesMoved
 );
 
+public sealed record DeleteCategoryResult(
+    string CategoryName,
+    int TransactionsUncategorized,
+    int RulesDeleted
+);
+
 public sealed record UpdateCategoryRequest(
     string Name,
     Guid? ParentCategoryId = null,

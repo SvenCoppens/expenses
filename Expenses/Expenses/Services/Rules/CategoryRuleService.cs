@@ -409,9 +409,7 @@ public class CategoryRuleService(
             }
 
             var candidates = await context.Transactions
-                .Where(t => t.UserId == userId &&
-                            (t.CategoryId == null ||
-                             (t.Category != null && t.Category.Name.ToUpper() == "CASH")))
+                .Where(t => t.UserId == userId && t.CategoryId == null)
                 .ToListAsync(cancellationToken);
 
             var updatedCount = 0;

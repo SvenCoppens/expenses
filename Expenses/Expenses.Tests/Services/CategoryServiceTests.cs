@@ -957,4 +957,72 @@ public sealed class CategoryServiceTests : IClassFixture<SqliteTestDbFixture>
     }
 
     #endregion
+
+    #region Delete And Uncategorize Tests
+
+    [Fact]
+    public async Task DeleteCategoryAndUncategorizeAsync_MainCategory_UncategorizesTransactionsAndRemovesRules()
+    {
+        // Arrange
+        var seed = await SeedMoveScenarioAsync();
+
+        // Act
+        var result = await CreateSut().DeleteCategoryAndUncategorizeAsync(seed.UserId, seed.Food.Id);
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.CategoryName.Should().Be("Food");
+        result.Value.TransactionsUncategorized.Should().Be(4);
+        result.Value.RulesDeleted.Should().Be(2);
+
+        await using var ctx = await _fixture.CreateContextAsync();
+        var transactions = await ctx.Transactions.Where(t => t.UserId == seed.UserId).ToListAsync();
+        transactions.Should().HaveCount(4).And.OnlyContain(t => t.CategoryId == null && t.SubcategoryId == null);
+        (await ctx.Categories.Where(c => c.UserId == seed.UserId).Select(c => c.Name).ToListAsync())
+            .Should().BeEquivalentTo("FastFood", "Burgers");
+        (await ctx.CategoryRules.CountAsync(r => r.UserId == seed.UserId)).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task DeleteCategoryAndUncategorizeAsync_Subcategory_KeepsMainCategoryOnTransactionsAndRules()
+    {
+        // Arrange
+        var seed = await SeedMoveScenarioAsync();
+
+        // Act
+        var result = await CreateSut().DeleteCategoryAndUncategorizeAsync(seed.UserId, seed.Frieten.Id);
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.TransactionsUncategorized.Should().Be(2);
+        result.Value.RulesDeleted.Should().Be(0);
+
+        await using var ctx = await _fixture.CreateContextAsync();
+        var frituur = await ctx.Transactions.Where(t => t.UserId == seed.UserId && t.Description.StartsWith("Frituur")).ToListAsync();
+        frituur.Should().HaveCount(2).And.OnlyContain(t => t.CategoryId == seed.Food.Id && t.SubcategoryId == null);
+        var colruyt = await ctx.Transactions.SingleAsync(t => t.UserId == seed.UserId && t.Description == "Colruyt");
+        colruyt.SubcategoryId.Should().Be(seed.Groceries.Id);
+
+        var frituurRule = await ctx.CategoryRules.SingleAsync(r => r.UserId == seed.UserId && r.Name == "Frituur");
+        frituurRule.CategoryId.Should().Be(seed.Food.Id);
+        frituurRule.SubcategoryId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task DeleteCategoryAndUncategorizeAsync_OtherUsersCategory_IsNotFound()
+    {
+        // Arrange
+        var seed = await SeedMoveScenarioAsync();
+
+        // Act
+        var result = await CreateSut().DeleteCategoryAndUncategorizeAsync(CreateUserId(), seed.Food.Id);
+
+        // Assert
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be("CATEGORY_NOT_FOUND");
+        await using var ctx = await _fixture.CreateContextAsync();
+        (await ctx.Categories.AnyAsync(c => c.Id == seed.Food.Id)).Should().BeTrue();
+    }
+
+    #endregion
 }

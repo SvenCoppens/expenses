@@ -27,7 +27,6 @@ public class PayPalEnrichmentServiceTests : IClassFixture<SqliteTestDbFixture>
     {
         // Arrange
         var userId = "pp-user-" + Guid.NewGuid();
-        var cashCat = new Category { UserId = userId, Name = "CASH", DisplayOrder = 1 };
         var entertainmentCat = new Category { UserId = userId, Name = "Entertainment", DisplayOrder = 2 };
         var musicSub = new Category { UserId = userId, Name = "Music", ParentCategoryId = entertainmentCat.Id, DisplayOrder = 1 };
 
@@ -38,7 +37,7 @@ public class PayPalEnrichmentServiceTests : IClassFixture<SqliteTestDbFixture>
             Amount = 10.99m,
             Description = "PAYPAL *35314369001",
             Type = TransactionType.Expense,
-            CategoryId = cashCat.Id
+            CategoryId = null
         };
 
         var nonPayPalTx = new Transaction
@@ -48,13 +47,13 @@ public class PayPalEnrichmentServiceTests : IClassFixture<SqliteTestDbFixture>
             Amount = 10.99m,
             Description = "Local Coffee Shop",
             Type = TransactionType.Expense,
-            CategoryId = cashCat.Id
+            CategoryId = null
         };
 
         await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
         {
             ctx.Users.Add(new ApplicationUser { Id = userId, UserName = userId, Email = $"{userId}@test.local" });
-            ctx.Categories.AddRange(cashCat, entertainmentCat, musicSub);
+            ctx.Categories.AddRange(entertainmentCat, musicSub);
             ctx.Transactions.AddRange(spotifyBankTx, nonPayPalTx);
             ctx.CategoryRules.Add(new CategoryRule
             {
@@ -121,7 +120,7 @@ public class PayPalEnrichmentServiceTests : IClassFixture<SqliteTestDbFixture>
 
             var untouched = await ctx.Transactions.FirstAsync(t => t.Id == nonPayPalTx.Id);
             untouched.Description.Should().Be("Local Coffee Shop");
-            untouched.CategoryId.Should().Be(cashCat.Id);
+            untouched.CategoryId.Should().BeNull();
         }
     }
 

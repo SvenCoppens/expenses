@@ -160,13 +160,13 @@ public sealed class CategoriesPageTests : BunitTestContext
     }
 
     [Fact]
-    public void Categories_WhenDeleteReturnsCategoryInUse_DisplaysAlertBanner()
+    public void Categories_WhenDeleteReturnsCategoryInUse_OffersDeleteAndUncategorize()
     {
         // Arrange
         var categoryId = Guid.NewGuid();
         var category = new CategoryDto(
             Id: categoryId,
-            Name: "Fixed Expenses",
+            Name: "CASH",
             ParentCategoryId: null,
             ColorCode: "#EF4444",
             Icon: null,
@@ -177,29 +177,52 @@ public sealed class CategoriesPageTests : BunitTestContext
             .Returns(Result<IReadOnlyList<CategoryDto>>.Success([category]));
 
         MockCategoryService.DeleteCategoryAsync(DefaultUserId, categoryId, Arg.Any<CancellationToken>())
-            .Returns(Result.Failure(
-                "Cannot delete category because it is currently assigned to existing transactions. Please reassign those transactions before deleting.",
-                "CATEGORY_IN_USE"));
+            .Returns(Result.Failure("'CASH' is used by 42 transaction(s).", "CATEGORY_IN_USE"));
+        MockCategoryService.DeleteCategoryAndUncategorizeAsync(DefaultUserId, categoryId, Arg.Any<CancellationToken>())
+            .Returns(Result<DeleteCategoryResult>.Success(new DeleteCategoryResult("CASH", 42, 1)));
 
         var cut = RenderComponent<Categories>();
 
-        // Act
-        var deleteButton = cut.FindAll("button")
-            .First(b => b.TextContent.Contains("Delete", StringComparison.OrdinalIgnoreCase));
-        deleteButton.Click();
+        // Act: first delete attempt
+        cut.FindAll("button").First(b => b.TextContent.Trim() == "Delete").Click();
+        cut.FindAll(".confirm-dialog button").First(b => b.TextContent.Trim() == "Delete").Click();
 
-        // If a confirmation dialog appears, confirm deletion
-        var confirmButton = cut.FindAll(".modal button, [role='dialog'] button, .confirm-dialog button")
-            .FirstOrDefault(b => b.TextContent.Trim() is "Confirm" or "Delete" or "Yes" || b.TextContent.Contains("Delete"));
-        confirmButton?.Click();
+        // Assert: second confirmation explains the consequence, no error banner
+        cut.FindAll(".alert-danger").Should().BeEmpty();
+        var dialog = cut.Find(".confirm-dialog");
+        dialog.TextContent.Should().Contain("42 transaction(s)").And.Contain("uncategorized");
+
+        // Act: confirm delete-and-uncategorize
+        cut.FindAll(".confirm-dialog button").First(b => b.TextContent.Trim() == "Delete and uncategorize").Click();
 
         // Assert
-        MockCategoryService.Received(1).DeleteCategoryAsync(DefaultUserId, categoryId, Arg.Any<CancellationToken>());
+        MockCategoryService.Received(1).DeleteCategoryAndUncategorizeAsync(DefaultUserId, categoryId, Arg.Any<CancellationToken>());
+        cut.Find("[data-testid='categories-success']").TextContent
+            .Should().Contain("Deleted 'CASH': 42 transactions updated and 1 rule removed.");
+        cut.Markup.Should().NotContain("data-testid=\"move-category-CASH\"");
+    }
 
-        var alertBanners = cut.FindAll(".alert-danger, [role='alert'], .alert");
-        alertBanners.Should().NotBeEmpty("an alert banner should be displayed on deletion failure");
-        alertBanners.Any(a => a.TextContent.Contains("Cannot delete category because it is currently assigned to existing transactions"))
-            .Should().BeTrue("alert banner must explain that category is assigned to existing transactions");
+    [Fact]
+    public void Categories_WhenDeleteInUseIsCancelled_DoesNotDelete()
+    {
+        // Arrange
+        var categoryId = Guid.NewGuid();
+        var category = new CategoryDto(categoryId, "CASH", null, "#EF4444", null, 1, []);
+        MockCategoryService.GetCategoriesAsync(DefaultUserId, Arg.Any<CancellationToken>())
+            .Returns(Result<IReadOnlyList<CategoryDto>>.Success([category]));
+        MockCategoryService.DeleteCategoryAsync(DefaultUserId, categoryId, Arg.Any<CancellationToken>())
+            .Returns(Result.Failure("'CASH' is used by 3 transaction(s).", "CATEGORY_IN_USE"));
+
+        var cut = RenderComponent<Categories>();
+        cut.FindAll("button").First(b => b.TextContent.Trim() == "Delete").Click();
+        cut.FindAll(".confirm-dialog button").First(b => b.TextContent.Trim() == "Delete").Click();
+
+        // Act
+        cut.FindAll(".confirm-dialog button").First(b => b.TextContent.Trim() == "Cancel").Click();
+
+        // Assert
+        MockCategoryService.DidNotReceive().DeleteCategoryAndUncategorizeAsync(Arg.Any<string>(), Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+        cut.FindAll(".confirm-dialog").Should().BeEmpty();
     }
 
     [Fact]
@@ -279,7 +302,7 @@ public sealed class CategoriesPageTests : BunitTestContext
             .Returns(Result<IReadOnlyList<CategoryDto>>.Success([category]));
 
         MockCategoryService.DeleteCategoryAsync(DefaultUserId, categoryId, Arg.Any<CancellationToken>())
-            .Returns(Result.Failure("Cannot delete category because it is currently assigned to existing transactions.", "CATEGORY_IN_USE"));
+            .Returns(Result.Failure("An error occurred while deleting the category.", "DATABASE_ERROR"));
 
         var cut = RenderComponent<Categories>();
         var deleteBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Delete", StringComparison.OrdinalIgnoreCase));

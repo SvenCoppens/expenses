@@ -26,10 +26,10 @@
     <div class="d-flex gap-2">
         <button type="button"
                 class="btn btn-outline-secondary"
-                title="Applies Description, Notes, and Any Text rules to existing uncategorized or CASH transactions (Recipient-only rules apply during import)"
+                title="Applies Description, Notes, and Any Text rules to existing uncategorized transactions (Recipient-only rules apply during import)"
                 disabled="@(_isLoading || _isBusy || _rules.Count == 0)"
                 @onclick="ApplyToExistingAsync">
-            <span class="bi bi-magic"></span> Apply to Existing Uncategorized / CASH
+            <span class="bi bi-magic"></span> Apply to Existing Uncategorized
         </button>
         <button type="button"
                 class="btn btn-primary"
@@ -73,7 +73,7 @@ else if (_categories.Count == 0)
 else if (_rules.Count == 0)
 {
     <div class="alert alert-info" role="status">
-        No category rules configured yet. Click <strong>Add Rule</strong> to automatically categorize imported transactions (e.g. matching description or recipient instead of <code>CASH</code>).
+        No category rules configured yet. Click <strong>Add Rule</strong> to automatically categorize imported transactions (e.g. matching description or recipient).
     </div>
 }
 else
@@ -645,7 +645,7 @@ else
             }
 
             _statusMessage = result.Value == 0
-                ? "No existing uncategorized or CASH transactions matched your active rules."
+                ? "No existing uncategorized transactions matched your active rules."
                 : $"Updated {result.Value} existing transaction(s) based on your category rules.";
         }
         finally
