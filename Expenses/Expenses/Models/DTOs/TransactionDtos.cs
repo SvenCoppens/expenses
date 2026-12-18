@@ -42,5 +42,7 @@ public sealed record TransactionFilter(
     IReadOnlyList<Guid>? CategoryIds = null,
     TransactionType? Type = null,
     string? SearchTerm = null,
-    IReadOnlyList<TransactionType>? Types = null
+    IReadOnlyList<TransactionType>? Types = null,
+    // When true, transactions without a category also match the category filter (OR-ed with CategoryIds).
+    bool IncludeUncategorized = false
 );

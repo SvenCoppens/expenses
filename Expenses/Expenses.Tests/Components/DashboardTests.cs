@@ -211,6 +211,71 @@ public sealed class DashboardTests : BunitTestContext
     }
 
     [Fact]
+    public void Dashboard_ExpandedCategory_LinksCategoryAndSubcategoriesToExpenseTransactions()
+    {
+        // Arrange
+        var summary = CreateSampleSummary();
+        var food = summary.CategoryBreakdown[0];
+        var groceries = food.Subcategories[0];
+        MockDashboardService
+            .GetDashboardSummaryAsync(DefaultUserId, Arg.Any<DateOnly?>(), Arg.Any<DateOnly?>(), Arg.Any<CancellationToken>())
+            .Returns(Result<DashboardSummaryDto>.Success(summary));
+
+        var cut = RenderComponent<Home>();
+
+        // Act
+        cut.Find("[data-testid='category-row-Food']").Click();
+        cut.Find("[data-testid='category-row-Housing']").Click();
+
+        // Assert
+        var categoryHref = cut.Find("[data-testid='category-transactions-link-Food']").GetAttribute("href");
+        categoryHref.Should().Contain($"categoryId={food.CategoryId:D}").And.Contain("type=Expense");
+
+        var subcategoryHref = cut.Find("[data-testid='subcategory-link-Groceries']").GetAttribute("href");
+        subcategoryHref.Should().Contain($"categoryId={groceries.SubcategoryId:D}").And.Contain("type=Expense");
+
+        // "General" groups transactions without a subcategory; it has no id of its own to link to
+        cut.FindAll("[data-testid='subcategory-link-General']").Should().BeEmpty();
+        cut.FindAll("[data-testid='category-transactions-link-Housing']").Should().ContainSingle();
+    }
+
+    [Fact]
+    public void Dashboard_ExpandedUncategorized_LinksToUncategorizedExpenseTransactions()
+    {
+        // Arrange
+        var summary = CreateSampleSummary(uncategorizedCount: 2) with
+        {
+            CategoryBreakdown =
+            [
+                new CategorySpendingDto(
+                    CategoryId: null,
+                    CategoryName: "Uncategorized",
+                    ColorCode: "#6c757d",
+                    TotalAmount: 100m,
+                    Percentage: 100m,
+                    MonthlyAverage: 100m,
+                    TransactionCount: 2,
+                    Subcategories: [new SubcategorySpendingDto(null, "General", "#6c757d", 100m, 100m, 100m, 2)])
+            ]
+        };
+        MockDashboardService
+            .GetDashboardSummaryAsync(DefaultUserId, Arg.Any<DateOnly?>(), Arg.Any<DateOnly?>(), Arg.Any<CancellationToken>())
+            .Returns(Result<DashboardSummaryDto>.Success(summary));
+
+        var cut = RenderComponent<Home>();
+
+        // Act
+        cut.Find("[data-testid='category-row-Uncategorized']").Click();
+
+        // Assert
+        var href = cut.Find("[data-testid='category-transactions-link-Uncategorized']").GetAttribute("href");
+        href.Should().Contain("uncategorized=true").And.Contain("type=Expense").And.NotContain("categoryId=");
+
+        var alertHref = cut.Find("[data-testid='uncategorized-review-link']").GetAttribute("href");
+        alertHref.Should().Contain("uncategorized=true").And.Contain("type=Expense");
+    }
+
+    [Fact]
     public void Dashboard_ChangingPresetToAllTime_ReloadsWithNullDateBounds()
     {
         MockDashboardService

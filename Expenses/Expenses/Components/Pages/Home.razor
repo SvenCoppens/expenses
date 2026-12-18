@@ -80,7 +80,7 @@
                         <strong>@_summary.UncategorizedCount uncategorized @(_summary.UncategorizedCount == 1 ? "expense" : "expenses")</strong>
                         totaling <strong>@FormatCurrency(_summary.UncategorizedAmount)</strong> in this period.
                     </div>
-                    <a href="@BuildTransactionsUrl(type: TransactionType.Expense)" class="btn btn-sm btn-warning">
+                    <a href="@BuildCategoryTransactionsUrl(null)" class="btn btn-sm btn-warning" data-testid="uncategorized-review-link">
                         Review in Transactions &rarr;
                     </a>
                 </div>
@@ -295,7 +295,16 @@
                                                         <div class="mb-2">
                                                             <div class="d-flex justify-content-between align-items-center small">
                                                                 <div>
-                                                                    <span class="fw-medium">@sub.SubcategoryName</span>
+                                                                    @if (sub.SubcategoryId.HasValue)
+                                                                    {
+                                                                        <a href="@BuildCategoryTransactionsUrl(sub.SubcategoryId)"
+                                                                           class="fw-medium text-decoration-none"
+                                                                           data-testid="subcategory-link-@sub.SubcategoryName">@sub.SubcategoryName</a>
+                                                                    }
+                                                                    else
+                                                                    {
+                                                                        <span class="fw-medium">@sub.SubcategoryName</span>
+                                                                    }
                                                                     <span class="text-muted ms-1">(@sub.TransactionCount)</span>
                                                                 </div>
                                                                 <div>
@@ -311,14 +320,13 @@
                                                             </div>
                                                         </div>
                                                     }
-                                                    @if (cat.CategoryId.HasValue)
-                                                    {
-                                                        <div class="text-end mt-2">
-                                                            <a href="@BuildTransactionsUrl(categoryId: cat.CategoryId)" class="small text-decoration-none">
-                                                                View @cat.CategoryName transactions &rarr;
-                                                            </a>
-                                                        </div>
-                                                    }
+                                                    <div class="text-end mt-2">
+                                                        <a href="@BuildCategoryTransactionsUrl(cat.CategoryId)"
+                                                           class="small text-decoration-none"
+                                                           data-testid="category-transactions-link-@cat.CategoryName">
+                                                            View @cat.CategoryName transactions &rarr;
+                                                        </a>
+                                                    </div>
                                                 </div>
                                             }
                                         </div>
@@ -646,7 +654,14 @@
         }
     }
 
-    private string BuildTransactionsUrl(Guid? categoryId = null, TransactionType? type = null)
+    // Spending-by-category figures only count expenses, so drill-down links filter on Expense as well.
+    // A category without an id is the "Uncategorized" bucket.
+    private string BuildCategoryTransactionsUrl(Guid? categoryId) =>
+        categoryId.HasValue
+            ? BuildTransactionsUrl(categoryId: categoryId, type: TransactionType.Expense)
+            : BuildTransactionsUrl(type: TransactionType.Expense, uncategorized: true);
+
+    private string BuildTransactionsUrl(Guid? categoryId = null, TransactionType? type = null, bool uncategorized = false)
     {
         List<string> queryParts = [];
 
@@ -667,6 +682,11 @@
         if (categoryId.HasValue)
         {
             queryParts.Add($"categoryId={categoryId.Value:D}");
+        }
+
+        if (uncategorized)
+        {
+            queryParts.Add("uncategorized=true");
         }
 
         if (type.HasValue)

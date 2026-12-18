@@ -11,6 +11,9 @@ public class TransactionFilterViewModel
     public const string PresetAllTime = "AllTime";
     public const string PresetCustom = "Custom";
 
+    /// <summary>Sentinel value in <see cref="SelectedCategoryIds"/> meaning "transactions without a category".</summary>
+    public static readonly Guid UncategorizedId = Guid.Empty;
+
     public string DatePreset { get; set; } = PresetThisMonth;
     public DateOnly? StartDate { get; set; }
     public DateOnly? EndDate { get; set; }
@@ -65,12 +68,18 @@ public class TransactionFilterViewModel
         ApplyPreset(PresetThisMonth, referenceDate);
     }
 
-    public TransactionFilter ToFilter() => new(
-        StartDate: StartDate,
-        EndDate: EndDate,
-        CategoryIds: SelectedCategoryIds.Count > 0 ? [.. SelectedCategoryIds] : null,
-        Type: SelectedTypes.Count == 1 ? SelectedTypes.First() : null,
-        SearchTerm: string.IsNullOrWhiteSpace(SearchTerm) ? null : SearchTerm.Trim(),
-        Types: SelectedTypes.Count > 0 ? [.. SelectedTypes] : null
-    );
+    public TransactionFilter ToFilter()
+    {
+        List<Guid> categoryIds = [.. SelectedCategoryIds.Where(id => id != UncategorizedId)];
+
+        return new(
+            StartDate: StartDate,
+            EndDate: EndDate,
+            CategoryIds: categoryIds.Count > 0 ? categoryIds : null,
+            Type: SelectedTypes.Count == 1 ? SelectedTypes.First() : null,
+            SearchTerm: string.IsNullOrWhiteSpace(SearchTerm) ? null : SearchTerm.Trim(),
+            Types: SelectedTypes.Count > 0 ? [.. SelectedTypes] : null,
+            IncludeUncategorized: SelectedCategoryIds.Contains(UncategorizedId)
+        );
+    }
 }

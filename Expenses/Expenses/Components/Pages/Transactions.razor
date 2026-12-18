@@ -296,6 +296,9 @@ else
     [SupplyParameterFromQuery(Name = "categoryId")]
     public Guid? QueryCategoryId { get; set; }
 
+    [SupplyParameterFromQuery(Name = "uncategorized")]
+    public bool? QueryUncategorized { get; set; }
+
     [SupplyParameterFromQuery(Name = "type")]
     public string? QueryType { get; set; }
 
@@ -334,7 +337,10 @@ else
 
     private IReadOnlyList<MultiSelectDropdown<Guid>.MultiSelectOption<Guid>> GetCategoryFilterOptions()
     {
-        var options = new List<MultiSelectDropdown<Guid>.MultiSelectOption<Guid>>();
+        var options = new List<MultiSelectDropdown<Guid>.MultiSelectOption<Guid>>
+        {
+            new(TransactionFilterViewModel.UncategorizedId, "Uncategorized", "uncategorized")
+        };
         foreach (var parent in _categories)
         {
             options.Add(new(parent.Id, parent.Name, parent.Id.ToString("N")));
@@ -409,9 +415,18 @@ else
             _filterVm.DatePreset = TransactionFilterViewModel.PresetCustom;
         }
 
-        if (QueryCategoryId.HasValue)
+        if (QueryCategoryId.HasValue || QueryUncategorized == true)
         {
-            _filterVm.SelectedCategoryIds = [QueryCategoryId.Value];
+            _filterVm.SelectedCategoryIds = [];
+            if (QueryCategoryId.HasValue)
+            {
+                _filterVm.SelectedCategoryIds.Add(QueryCategoryId.Value);
+            }
+
+            if (QueryUncategorized == true)
+            {
+                _filterVm.SelectedCategoryIds.Add(TransactionFilterViewModel.UncategorizedId);
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(QueryType) &&

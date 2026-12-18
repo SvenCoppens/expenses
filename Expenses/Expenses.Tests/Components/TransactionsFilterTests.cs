@@ -7,6 +7,8 @@ using Expenses.Models.Enums;
 using Expenses.Models.ViewModels;
 using Expenses.Tests.Fixtures;
 using FluentAssertions;
+using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Xunit;
 
@@ -202,6 +204,41 @@ public sealed class TransactionsFilterTests : BunitTestContext
         filter.Types.Should().BeEquivalentTo([TransactionType.Expense, TransactionType.Income]);
         filter.CategoryIds.Should().NotBeNull().And.ContainSingle().Which.Should().Be(categoryId);
         filter.SearchTerm.Should().Be("Groceries");
+    }
+
+    [Fact]
+    public void TransactionFilterViewModel_ToFilter_UncategorizedSentinel_MapsToIncludeUncategorized()
+    {
+        // Arrange
+        var categoryId = Guid.NewGuid();
+        var vm = new TransactionFilterViewModel
+        {
+            SelectedCategoryIds = [TransactionFilterViewModel.UncategorizedId, categoryId]
+        };
+
+        // Act
+        var filter = vm.ToFilter();
+
+        // Assert
+        filter.IncludeUncategorized.Should().BeTrue();
+        filter.CategoryIds.Should().ContainSingle().Which.Should().Be(categoryId);
+    }
+
+    [Fact]
+    public void TransactionFilterViewModel_ToFilter_OnlyUncategorized_LeavesCategoryIdsNull()
+    {
+        // Arrange
+        var vm = new TransactionFilterViewModel
+        {
+            SelectedCategoryIds = [TransactionFilterViewModel.UncategorizedId]
+        };
+
+        // Act
+        var filter = vm.ToFilter();
+
+        // Assert
+        filter.IncludeUncategorized.Should().BeTrue();
+        filter.CategoryIds.Should().BeNull();
     }
 
     [Fact]
@@ -538,6 +575,67 @@ public sealed class TransactionsFilterTests : BunitTestContext
                 f.CategoryIds != null &&
                 f.CategoryIds.Contains(cat1Id) &&
                 f.CategoryIds.Contains(cat2Id)),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public void Transactions_SelectingUncategorizedOption_RequeriesWithIncludeUncategorized()
+    {
+        // Arrange
+        var cut = RenderComponent<Transactions>();
+
+        // Act
+        cut.Find("#category-select").Click();
+        cut.Find("#category-select-opt-uncategorized").Change(true);
+
+        // Assert
+        MockTransactionService.Received().GetTransactionsAsync(
+            DefaultUserId,
+            Arg.Is<TransactionFilter>(f => f.IncludeUncategorized && f.CategoryIds == null),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public void Transactions_WithUncategorizedQuery_LoadsUncategorizedExpenses()
+    {
+        // Arrange
+        Services.GetRequiredService<NavigationManager>()
+            .NavigateTo("transactions?startDate=2026-11-01&endDate=2026-11-30&type=Expense&uncategorized=true");
+
+        // Act
+        var cut = RenderComponent<Transactions>();
+
+        // Assert
+        MockTransactionService.Received().GetTransactionsAsync(
+            DefaultUserId,
+            Arg.Is<TransactionFilter>(f =>
+                f.IncludeUncategorized &&
+                f.CategoryIds == null &&
+                f.Type == TransactionType.Expense &&
+                f.StartDate == new DateOnly(2026, 11, 1) &&
+                f.EndDate == new DateOnly(2026, 11, 30)),
+            Arg.Any<CancellationToken>());
+        cut.Find("#category-select").TextContent.Should().Contain("Uncategorized");
+    }
+
+    [Fact]
+    public void Transactions_WithCategoryIdQuery_LoadsThatCategory()
+    {
+        // Arrange
+        var categoryId = Guid.NewGuid();
+        Services.GetRequiredService<NavigationManager>()
+            .NavigateTo($"transactions?startDate=all&categoryId={categoryId:D}&type=Expense");
+
+        // Act
+        RenderComponent<Transactions>();
+
+        // Assert
+        MockTransactionService.Received().GetTransactionsAsync(
+            DefaultUserId,
+            Arg.Is<TransactionFilter>(f =>
+                !f.IncludeUncategorized &&
+                f.CategoryIds != null && f.CategoryIds.Single() == categoryId &&
+                f.Type == TransactionType.Expense),
             Arg.Any<CancellationToken>());
     }
 

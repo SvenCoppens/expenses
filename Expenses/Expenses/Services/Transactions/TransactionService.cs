@@ -52,11 +52,14 @@ public class TransactionService(
                     query = query.Where(t => t.Type == filter.Type.Value);
                 }
 
-                if (filter.CategoryIds is { Count: > 0 })
+                if (filter.CategoryIds is { Count: > 0 } || filter.IncludeUncategorized)
                 {
+                    var categoryIds = filter.CategoryIds ?? [];
+                    var includeUncategorized = filter.IncludeUncategorized;
                     query = query.Where(t =>
-                        (t.CategoryId.HasValue && filter.CategoryIds.Contains(t.CategoryId.Value)) ||
-                        (t.SubcategoryId.HasValue && filter.CategoryIds.Contains(t.SubcategoryId.Value)));
+                        (includeUncategorized && !t.CategoryId.HasValue) ||
+                        (t.CategoryId.HasValue && categoryIds.Contains(t.CategoryId.Value)) ||
+                        (t.SubcategoryId.HasValue && categoryIds.Contains(t.SubcategoryId.Value)));
                 }
 
                 if (!string.IsNullOrWhiteSpace(filter.SearchTerm))

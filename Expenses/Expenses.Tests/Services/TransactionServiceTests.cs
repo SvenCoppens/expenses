@@ -987,6 +987,50 @@ public sealed class TransactionServiceTests : IClassFixture<SqliteTestDbFixture>
     }
 
     [Fact]
+    public async Task GetTransactionsAsync_WithIncludeUncategorized_ReturnsOnlyUncategorized()
+    {
+        // Arrange
+        var sut = CreateSut();
+        var userId = CreateUserId();
+
+        var catA = await SeedCategoryAsync(userId, "Category A");
+        await SeedTransactionAsync(userId, description: "Tx Cat A", categoryId: catA.Id);
+        await SeedTransactionAsync(userId, description: "Tx Uncategorized");
+
+        var filter = new TransactionFilter(IncludeUncategorized: true);
+
+        // Act
+        var result = await sut.GetTransactionsAsync(userId, filter);
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        result.Value.Should().ContainSingle().Which.Description.Should().Be("Tx Uncategorized");
+    }
+
+    [Fact]
+    public async Task GetTransactionsAsync_WithCategoryIdsAndIncludeUncategorized_ReturnsBoth()
+    {
+        // Arrange
+        var sut = CreateSut();
+        var userId = CreateUserId();
+
+        var catA = await SeedCategoryAsync(userId, "Category A");
+        var catB = await SeedCategoryAsync(userId, "Category B");
+        await SeedTransactionAsync(userId, description: "Tx Cat A", categoryId: catA.Id);
+        await SeedTransactionAsync(userId, description: "Tx Cat B", categoryId: catB.Id);
+        await SeedTransactionAsync(userId, description: "Tx Uncategorized");
+
+        var filter = new TransactionFilter(CategoryIds: [catA.Id], IncludeUncategorized: true);
+
+        // Act
+        var result = await sut.GetTransactionsAsync(userId, filter);
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Select(t => t.Description).Should().BeEquivalentTo(["Tx Cat A", "Tx Uncategorized"]);
+    }
+
+    [Fact]
     public async Task GetTransactionsAsync_WithCategoryIdsFilter_MatchesSubcategory()
     {
         // Arrange
