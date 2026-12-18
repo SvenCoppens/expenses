@@ -1,4 +1,5 @@
 using Expenses.Models.Entities;
+using Expenses.Models.Enums;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
@@ -28,6 +29,12 @@ public class TransactionConfiguration : IEntityTypeConfiguration<Transaction>
 
         builder.Property(t => t.Type)
             .IsRequired();
+
+        // Stored as an integer; existing rows become Bank (0) when the column is added.
+        builder.Property(t => t.PaymentMethod)
+            .IsRequired()
+            .HasDefaultValue(PaymentMethod.Bank)
+            .HasSentinel((PaymentMethod)(-1));
 
         builder.HasIndex(t => new { t.UserId, t.Date });
 

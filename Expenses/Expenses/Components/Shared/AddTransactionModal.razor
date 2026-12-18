@@ -60,6 +60,16 @@
                             </div>
 
                             <div class="col-md-4">
+                                <label class="form-label" for="add-payment-method">Paid with</label>
+                                <InputSelect id="add-payment-method" class="form-select" @bind-Value="Model.PaymentMethod">
+                                    @foreach (var method in Enum.GetValues<PaymentMethod>())
+                                    {
+                                        <option value="@method">@method.ToDisplayName()</option>
+                                    }
+                                </InputSelect>
+                            </div>
+
+                            <div class="col-md-4">
                                 <label class="form-label" for="add-category">Category</label>
                                 <InputSelect id="add-category" class="form-select" @bind-Value="Model.CategoryId" @bind-Value:after="OnCategoryChanged">
                                     <option value="">-- None --</option>

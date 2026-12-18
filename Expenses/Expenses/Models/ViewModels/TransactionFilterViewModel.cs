@@ -19,6 +19,7 @@ public class TransactionFilterViewModel
     public DateOnly? EndDate { get; set; }
     public HashSet<TransactionType> SelectedTypes { get; set; } = [];
     public HashSet<Guid> SelectedCategoryIds { get; set; } = [];
+    public HashSet<PaymentMethod> SelectedPaymentMethods { get; set; } = [];
     public string? SearchTerm { get; set; }
 
     public TransactionFilterViewModel(DateOnly? referenceDate = null)
@@ -64,6 +65,7 @@ public class TransactionFilterViewModel
     {
         SelectedTypes.Clear();
         SelectedCategoryIds.Clear();
+        SelectedPaymentMethods.Clear();
         SearchTerm = null;
         ApplyPreset(PresetThisMonth, referenceDate);
     }
@@ -79,7 +81,8 @@ public class TransactionFilterViewModel
             Type: SelectedTypes.Count == 1 ? SelectedTypes.First() : null,
             SearchTerm: string.IsNullOrWhiteSpace(SearchTerm) ? null : SearchTerm.Trim(),
             Types: SelectedTypes.Count > 0 ? [.. SelectedTypes] : null,
-            IncludeUncategorized: SelectedCategoryIds.Contains(UncategorizedId)
+            IncludeUncategorized: SelectedCategoryIds.Contains(UncategorizedId),
+            PaymentMethods: SelectedPaymentMethods.Count > 0 ? [.. SelectedPaymentMethods] : null
         );
     }
 }

@@ -11,7 +11,8 @@ public sealed record ParsedJsonTransaction(
     string? CategoryName = null,
     string? SubcategoryName = null,
     string? Notes = null,
-    string? Recipient = null
+    string? Recipient = null,
+    PaymentMethod PaymentMethod = PaymentMethod.Bank
 );
 
 public sealed record JsonParseResult(

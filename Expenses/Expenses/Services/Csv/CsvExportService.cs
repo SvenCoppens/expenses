@@ -65,6 +65,12 @@ public class CsvExportService(
                         (t.SubcategoryId.HasValue && categoryIds.Contains(t.SubcategoryId.Value)));
                 }
 
+                if (filter.PaymentMethods is { Count: > 0 })
+                {
+                    var paymentMethods = filter.PaymentMethods;
+                    query = query.Where(t => paymentMethods.Contains(t.PaymentMethod));
+                }
+
                 if (!string.IsNullOrWhiteSpace(filter.SearchTerm))
                 {
                     var term = filter.SearchTerm.Trim().ToLower();

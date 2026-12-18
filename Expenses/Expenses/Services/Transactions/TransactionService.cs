@@ -2,6 +2,7 @@ using Expenses.Common;
 using Expenses.Data;
 using Expenses.Models.DTOs;
 using Expenses.Models.Entities;
+using Expenses.Models.Enums;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -60,6 +61,12 @@ public class TransactionService(
                         (includeUncategorized && !t.CategoryId.HasValue) ||
                         (t.CategoryId.HasValue && categoryIds.Contains(t.CategoryId.Value)) ||
                         (t.SubcategoryId.HasValue && categoryIds.Contains(t.SubcategoryId.Value)));
+                }
+
+                if (filter.PaymentMethods is { Count: > 0 })
+                {
+                    var paymentMethods = filter.PaymentMethods;
+                    query = query.Where(t => paymentMethods.Contains(t.PaymentMethod));
                 }
 
                 if (!string.IsNullOrWhiteSpace(filter.SearchTerm))
@@ -146,6 +153,11 @@ public class TransactionService(
             return Result<TransactionDto>.Failure("Amount must be greater than zero and at most 1,000,000,000.", "INVALID_AMOUNT");
         }
 
+        if (request.PaymentMethod is PaymentMethod paymentMethod && !Enum.IsDefined(paymentMethod))
+        {
+            return Result<TransactionDto>.Failure("Unknown payment method.", "INVALID_PAYMENT_METHOD");
+        }
+
         if (string.IsNullOrWhiteSpace(request.Description))
         {
             return Result<TransactionDto>.Failure("Description is required.", "INVALID_DESCRIPTION");
@@ -213,6 +225,7 @@ public class TransactionService(
                 CategoryId = request.CategoryId,
                 SubcategoryId = request.SubcategoryId,
                 Notes = request.Notes,
+                PaymentMethod = request.PaymentMethod,
                 CreatedAtUtc = DateTime.UtcNow
             };
 
@@ -232,7 +245,8 @@ public class TransactionService(
                 SubcategoryId: transaction.SubcategoryId,
                 SubcategoryName: subcategory?.Name,
                 Notes: transaction.Notes,
-                CreatedAtUtc: transaction.CreatedAtUtc
+                CreatedAtUtc: transaction.CreatedAtUtc,
+                PaymentMethod: transaction.PaymentMethod
             );
 
             return Result<TransactionDto>.Success(dto);
@@ -267,6 +281,11 @@ public class TransactionService(
         if (request.Amount <= 0m || request.Amount > 1_000_000_000m)
         {
             return Result<TransactionDto>.Failure("Amount must be greater than zero and at most 1,000,000,000.", "INVALID_AMOUNT");
+        }
+
+        if (request.PaymentMethod is PaymentMethod paymentMethod && !Enum.IsDefined(paymentMethod))
+        {
+            return Result<TransactionDto>.Failure("Unknown payment method.", "INVALID_PAYMENT_METHOD");
         }
 
         if (string.IsNullOrWhiteSpace(request.Description))
@@ -340,6 +359,10 @@ public class TransactionService(
             transaction.CategoryId = request.CategoryId;
             transaction.SubcategoryId = request.SubcategoryId;
             transaction.Notes = request.Notes;
+            if (request.PaymentMethod.HasValue)
+            {
+                transaction.PaymentMethod = request.PaymentMethod.Value;
+            }
 
             await context.SaveChangesAsync(cancellationToken);
 
@@ -356,7 +379,8 @@ public class TransactionService(
                 SubcategoryId: transaction.SubcategoryId,
                 SubcategoryName: subcategory?.Name,
                 Notes: transaction.Notes,
-                CreatedAtUtc: transaction.CreatedAtUtc
+                CreatedAtUtc: transaction.CreatedAtUtc,
+                PaymentMethod: transaction.PaymentMethod
             );
 
             return Result<TransactionDto>.Success(dto);
@@ -467,6 +491,7 @@ public class TransactionService(
             SubcategoryId: transaction.SubcategoryId,
             SubcategoryName: transaction.Subcategory?.Name,
             Notes: transaction.Notes,
-            CreatedAtUtc: transaction.CreatedAtUtc
+            CreatedAtUtc: transaction.CreatedAtUtc,
+            PaymentMethod: transaction.PaymentMethod
         );
 }

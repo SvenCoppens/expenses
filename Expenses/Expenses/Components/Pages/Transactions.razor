@@ -81,6 +81,15 @@
                                  SelectedValuesChanged="OnCategoryFilterChangedAsync" />
         </div>
         <div class="col-md-2">
+            <label class="form-label small" for="payment-method-select">Paid with</label>
+            <MultiSelectDropdown TValue="PaymentMethod"
+                                 Id="payment-method-select"
+                                 AllLabel="All Methods"
+                                 Options="_paymentMethodFilterOptions"
+                                 SelectedValues="_filterVm.SelectedPaymentMethods"
+                                 SelectedValuesChanged="OnPaymentMethodFilterChangedAsync" />
+        </div>
+        <div class="col-md-2">
             <label class="form-label small" for="search-input">Search</label>
             <input type="text" id="search-input" name="search" class="form-control form-control-sm" placeholder="Search payee/description..." @bind="_filterVm.SearchTerm" @bind:after="LoadTransactionsAsync" />
         </div>
@@ -219,6 +228,12 @@ else
                                     <option value="@TransactionType.Income">Income</option>
                                     <option value="@TransactionType.Transfer">Transfer</option>
                                 </select>
+                                <select class="form-select form-select-sm mt-1" title="Paid with" data-testid="edit-payment-method" value="@_editRow.PaymentMethod" @onchange="OnEditPaymentMethodChanged">
+                                    @foreach (var method in Enum.GetValues<PaymentMethod>())
+                                    {
+                                        <option value="@method">@method.ToDisplayName()</option>
+                                    }
+                                </select>
                             </td>
                             <td>
                                 <input type="number" step="0.01" class="form-control form-control-sm text-end" value="@(_editRow.Amount?.ToString(CultureInfo.InvariantCulture) ?? string.Empty)" @onchange="OnEditAmountChanged" />
@@ -256,6 +271,12 @@ else
                             </td>
                             <td>
                                 <span class="badge @GetTypeBadgeClass(transaction.Type)">@transaction.Type</span>
+                                @if (transaction.PaymentMethod != PaymentMethod.Bank)
+                                {
+                                    <span class="badge bg-warning-subtle text-dark border border-warning-subtle ms-1"
+                                          title="Paid with"
+                                          data-testid="payment-method-badge">@transaction.PaymentMethod.ToDisplayName()</span>
+                                }
                             </td>
                             <td class="@GetAmountClass(transaction.Type) text-end font-monospace">
                                 @FormatCurrency(transaction.Amount, transaction.Type)
@@ -359,6 +380,23 @@ else
     {
         _filterVm.SelectedTypes = selected;
         return LoadTransactionsAsync();
+    }
+
+    private static readonly IReadOnlyList<MultiSelectDropdown<PaymentMethod>.MultiSelectOption<PaymentMethod>> _paymentMethodFilterOptions =
+        [.. Enum.GetValues<PaymentMethod>().Select(m => new MultiSelectDropdown<PaymentMethod>.MultiSelectOption<PaymentMethod>(m, m.ToDisplayName(), m.ToString()))];
+
+    private Task OnPaymentMethodFilterChangedAsync(HashSet<PaymentMethod> selected)
+    {
+        _filterVm.SelectedPaymentMethods = selected;
+        return LoadTransactionsAsync();
+    }
+
+    private void OnEditPaymentMethodChanged(ChangeEventArgs e)
+    {
+        if (_editRow != null && Enum.TryParse<PaymentMethod>(e.Value?.ToString(), out var method))
+        {
+            _editRow.PaymentMethod = method;
+        }
     }
 
     private Task OnCategoryFilterChangedAsync(HashSet<Guid> selected)

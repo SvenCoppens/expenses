@@ -25,6 +25,17 @@
 
                     @if (_preview is null)
                     {
+                        <div class="mb-3" style="max-width: 320px;">
+                            <label for="csv-payment-method" class="form-label fw-semibold">Paid with</label>
+                            <select id="csv-payment-method" class="form-select" disabled="@_isBusy" @bind="_paymentMethod">
+                                @foreach (var method in Enum.GetValues<PaymentMethod>())
+                                {
+                                    <option value="@method">@method.ToDisplayName()</option>
+                                }
+                            </select>
+                            <div class="form-text">Applied to every transaction in this file.</div>
+                        </div>
+
                         <div class="mb-3">
                             <label for="csv-file-input" class="form-label fw-semibold">Select CSV File</label>
                             <InputFile id="csv-file-input" class="form-control" accept=".csv,text/csv" OnChange="HandleFileSelectedAsync" disabled="@_isBusy" />
@@ -223,9 +234,12 @@
     private HashSet<string> _newCategorySet = new(StringComparer.OrdinalIgnoreCase);
     private int _duplicateCount;
 
+    private PaymentMethod _paymentMethod = PaymentMethod.Bank;
+
     public void Show()
     {
         ResetUpload();
+        _paymentMethod = PaymentMethod.Bank;
         _isOpen = true;
         StateHasChanged();
     }
@@ -348,7 +362,7 @@
         {
             var selectedTransactions = _preview.Rows
                 .Where(r => _selectedStagingIds.Contains(r.StagingId))
-                .Select(r => r.Transaction)
+                .Select(r => r.Transaction with { PaymentMethod = _paymentMethod })
                 .ToList();
 
             var result = await CsvImportService.ConfirmImportAsync(

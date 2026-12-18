@@ -269,11 +269,13 @@ public sealed class TransactionsFilterTests : BunitTestContext
             EndDate = null,
             SelectedTypes = [TransactionType.Income],
             SelectedCategoryIds = [Guid.NewGuid()],
+            SelectedPaymentMethods = [PaymentMethod.Cash],
             SearchTerm = "Salary"
         };
 
         // Act
         vm.Reset(referenceDate);
+        vm.SelectedPaymentMethods.Should().BeEmpty();
 
         // Assert
         vm.DatePreset.Should().Be(TransactionFilterViewModel.PresetThisMonth);
@@ -593,6 +595,46 @@ public sealed class TransactionsFilterTests : BunitTestContext
             DefaultUserId,
             Arg.Is<TransactionFilter>(f => f.IncludeUncategorized && f.CategoryIds == null),
             Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public void Transactions_SelectingPaymentMethod_RequeriesWithPaymentMethods()
+    {
+        // Arrange
+        var cut = RenderComponent<Transactions>();
+
+        // Act
+        cut.Find("#payment-method-select").Click();
+        cut.Find($"#payment-method-select-opt-{nameof(PaymentMethod.MealVouchers)}").Change(true);
+
+        // Assert
+        MockTransactionService.Received().GetTransactionsAsync(
+            DefaultUserId,
+            Arg.Is<TransactionFilter>(f =>
+                f.PaymentMethods != null &&
+                f.PaymentMethods.Count == 1 &&
+                f.PaymentMethods.Contains(PaymentMethod.MealVouchers)),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public void Transactions_NonBankPaymentMethod_ShowsBadgeOnlyForThatRow()
+    {
+        // Arrange
+        TransactionDto Make(string description, PaymentMethod method) => new(
+            Guid.NewGuid(), new DateOnly(2026, 12, 1), 10m, description, TransactionType.Expense,
+            null, null, null, null, null, DateTime.UtcNow, method);
+
+        MockTransactionService.GetTransactionsAsync(DefaultUserId, Arg.Any<TransactionFilter>(), Arg.Any<CancellationToken>())
+            .Returns(Result<IReadOnlyList<TransactionDto>>.Success(
+                [Make("Bank purchase", PaymentMethod.Bank), Make("Voucher lunch", PaymentMethod.MealVouchers)]));
+
+        // Act
+        var cut = RenderComponent<Transactions>();
+
+        // Assert
+        var badges = cut.FindAll("[data-testid='payment-method-badge']");
+        badges.Should().ContainSingle().Which.TextContent.Trim().Should().Be("Maaltijdcheques");
     }
 
     [Fact]

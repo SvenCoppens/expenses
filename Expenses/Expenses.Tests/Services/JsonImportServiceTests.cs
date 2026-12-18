@@ -119,6 +119,32 @@ public class JsonImportServiceTests : IClassFixture<SqliteTestDbFixture>
     }
 
     [Fact]
+    public async Task ConfirmImportAsync_StoresSelectedPaymentMethod()
+    {
+        // Arrange
+        var userId = "json-user-pm-" + Guid.NewGuid();
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.Users.Add(new ApplicationUser { Id = userId, UserName = userId, Email = $"{userId}@test.local" });
+            await ctx.SaveChangesAsync();
+        }
+
+        var selected = new List<ParsedJsonTransaction>
+        {
+            new(1, new DateOnly(2026, 11, 27), 120m, "Top-up", TransactionType.Income, PaymentMethod: PaymentMethod.MobilityBudget)
+        };
+
+        // Act
+        var result = await CreateService().ConfirmImportAsync(userId, selected, totalParsedCount: 1);
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        await using var verifyCtx = await _fixture.Factory.CreateDbContextAsync();
+        (await verifyCtx.Transactions.SingleAsync(t => t.UserId == userId))
+            .PaymentMethod.Should().Be(PaymentMethod.MobilityBudget);
+    }
+
+    [Fact]
     public async Task PreviewImportAsync_EmptyUserId_ReturnsFailure()
     {
         // Arrange

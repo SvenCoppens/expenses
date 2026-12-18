@@ -15,7 +15,8 @@ public sealed record ParsedCsvTransaction(
     string Description,
     TransactionType Type,
     string? CategoryName = null,
-    string? SubcategoryName = null
+    string? SubcategoryName = null,
+    PaymentMethod PaymentMethod = PaymentMethod.Bank
 );
 
 public sealed record CsvParseResult(

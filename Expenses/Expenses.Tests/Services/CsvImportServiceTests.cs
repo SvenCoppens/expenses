@@ -127,6 +127,34 @@ public class CsvImportServiceTests : IClassFixture<SqliteTestDbFixture>
     }
 
     [Fact]
+    public async Task ConfirmImportAsync_StoresPaymentMethodPerRow_DefaultingToBank()
+    {
+        // Arrange
+        var userId = "csv-user-pm-" + Guid.NewGuid();
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.Users.Add(new ApplicationUser { Id = userId, UserName = userId, Email = $"{userId}@test.local" });
+            await ctx.SaveChangesAsync();
+        }
+
+        var selected = new List<ParsedCsvTransaction>
+        {
+            new(2, new DateOnly(2026, 11, 3), 9.80m, "Colruyt", TransactionType.Expense, PaymentMethod: PaymentMethod.MealVouchers),
+            new(3, new DateOnly(2026, 11, 4), 40m, "Elektrabel", TransactionType.Expense)
+        };
+
+        // Act
+        var result = await CreateService().ConfirmImportAsync(userId, selected, totalParsedCount: 2);
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        await using var verifyCtx = await _fixture.Factory.CreateDbContextAsync();
+        var transactions = await verifyCtx.Transactions.Where(t => t.UserId == userId).ToListAsync();
+        transactions.Single(t => t.Description == "Colruyt").PaymentMethod.Should().Be(PaymentMethod.MealVouchers);
+        transactions.Single(t => t.Description == "Elektrabel").PaymentMethod.Should().Be(PaymentMethod.Bank);
+    }
+
+    [Fact]
     public async Task PreviewImportAsync_InvalidFileExtension_ReturnsFailure()
     {
         // Arrange

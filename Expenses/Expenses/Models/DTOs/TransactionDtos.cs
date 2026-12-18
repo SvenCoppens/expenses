@@ -13,7 +13,8 @@ public sealed record TransactionDto(
     Guid? SubcategoryId,
     string? SubcategoryName,
     string? Notes,
-    DateTime CreatedAtUtc
+    DateTime CreatedAtUtc,
+    PaymentMethod PaymentMethod = PaymentMethod.Bank
 );
 
 public sealed record CreateTransactionRequest(
@@ -23,7 +24,8 @@ public sealed record CreateTransactionRequest(
     TransactionType Type,
     Guid? CategoryId = null,
     Guid? SubcategoryId = null,
-    string? Notes = null
+    string? Notes = null,
+    PaymentMethod PaymentMethod = PaymentMethod.Bank
 );
 
 public sealed record UpdateTransactionRequest(
@@ -33,7 +35,9 @@ public sealed record UpdateTransactionRequest(
     TransactionType Type,
     Guid? CategoryId = null,
     Guid? SubcategoryId = null,
-    string? Notes = null
+    string? Notes = null,
+    // Null keeps the transaction's current payment method (omitted vs explicitly set).
+    PaymentMethod? PaymentMethod = null
 );
 
 public sealed record TransactionFilter(
@@ -44,5 +48,6 @@ public sealed record TransactionFilter(
     string? SearchTerm = null,
     IReadOnlyList<TransactionType>? Types = null,
     // When true, transactions without a category also match the category filter (OR-ed with CategoryIds).
-    bool IncludeUncategorized = false
+    bool IncludeUncategorized = false,
+    IReadOnlyList<PaymentMethod>? PaymentMethods = null
 );

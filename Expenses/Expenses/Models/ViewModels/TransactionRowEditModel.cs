@@ -21,6 +21,8 @@ public class TransactionRowEditModel
 
     public TransactionType Type { get; set; } = TransactionType.Expense;
 
+    public PaymentMethod PaymentMethod { get; set; } = PaymentMethod.Bank;
+
     public Guid? CategoryId { get; set; }
 
     public Guid? SubcategoryId { get; set; }
@@ -35,6 +37,7 @@ public class TransactionRowEditModel
         Amount = dto.Amount,
         Description = dto.Description,
         Type = dto.Type,
+        PaymentMethod = dto.PaymentMethod,
         CategoryId = dto.CategoryId,
         SubcategoryId = dto.SubcategoryId,
         Notes = dto.Notes
@@ -47,6 +50,7 @@ public class TransactionRowEditModel
         Type: Type,
         CategoryId: CategoryId,
         SubcategoryId: SubcategoryId,
-        Notes: Notes?.Trim()
+        Notes: Notes?.Trim(),
+        PaymentMethod: PaymentMethod
     );
 }

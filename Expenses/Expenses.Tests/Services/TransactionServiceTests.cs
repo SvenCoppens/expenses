@@ -53,7 +53,8 @@ public sealed class TransactionServiceTests : IClassFixture<SqliteTestDbFixture>
         Guid? categoryId = null,
         Guid? subcategoryId = null,
         string? notes = null,
-        DateTime? createdAtUtc = null)
+        DateTime? createdAtUtc = null,
+        PaymentMethod paymentMethod = PaymentMethod.Bank)
     {
         await using var context = await _fixture.CreateContextAsync();
         var transaction = new Transaction
@@ -67,7 +68,8 @@ public sealed class TransactionServiceTests : IClassFixture<SqliteTestDbFixture>
             CategoryId = categoryId,
             SubcategoryId = subcategoryId,
             Notes = notes,
-            CreatedAtUtc = createdAtUtc ?? DateTime.UtcNow
+            CreatedAtUtc = createdAtUtc ?? DateTime.UtcNow,
+            PaymentMethod = paymentMethod
         };
         context.Transactions.Add(transaction);
         await context.SaveChangesAsync();
@@ -1005,6 +1007,100 @@ public sealed class TransactionServiceTests : IClassFixture<SqliteTestDbFixture>
         // Assert
         result.IsSuccess.Should().BeTrue();
         result.Value.Should().ContainSingle().Which.Description.Should().Be("Tx Uncategorized");
+    }
+
+    [Fact]
+    public async Task GetTransactionsAsync_WithPaymentMethodsFilter_ReturnsOnlyMatchingMethods()
+    {
+        // Arrange
+        var sut = CreateSut();
+        var userId = CreateUserId();
+
+        await SeedTransactionAsync(userId, description: "Bank Tx");
+        await SeedTransactionAsync(userId, description: "Voucher Lunch", paymentMethod: PaymentMethod.MealVouchers);
+        await SeedTransactionAsync(userId, description: "Train Ticket", paymentMethod: PaymentMethod.MobilityBudget);
+
+        var filter = new TransactionFilter(PaymentMethods: [PaymentMethod.MealVouchers, PaymentMethod.MobilityBudget]);
+
+        // Act
+        var result = await sut.GetTransactionsAsync(userId, filter);
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Select(t => t.Description).Should().BeEquivalentTo("Voucher Lunch", "Train Ticket");
+        result.Value!.Single(t => t.Description == "Voucher Lunch").PaymentMethod.Should().Be(PaymentMethod.MealVouchers);
+    }
+
+    [Fact]
+    public async Task CreateTransactionAsync_WithPaymentMethod_StoresAndReturnsIt()
+    {
+        // Arrange
+        var sut = CreateSut();
+        var userId = CreateUserId();
+        var request = new CreateTransactionRequest(
+            DateOnly.FromDateTime(DateTime.UtcNow), 12.50m, "Lunch", TransactionType.Expense,
+            PaymentMethod: PaymentMethod.MealVouchers);
+
+        // Act
+        var result = await sut.CreateTransactionAsync(userId, request);
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.PaymentMethod.Should().Be(PaymentMethod.MealVouchers);
+        await using var context = await _fixture.CreateContextAsync();
+        (await context.Transactions.SingleAsync(t => t.Id == result.Value.Id)).PaymentMethod.Should().Be(PaymentMethod.MealVouchers);
+    }
+
+    [Fact]
+    public async Task CreateTransactionAsync_WithUndefinedPaymentMethod_ReturnsFailure()
+    {
+        // Arrange
+        var sut = CreateSut();
+        var request = new CreateTransactionRequest(
+            DateOnly.FromDateTime(DateTime.UtcNow), 12.50m, "Lunch", TransactionType.Expense,
+            PaymentMethod: (PaymentMethod)99);
+
+        // Act
+        var result = await sut.CreateTransactionAsync(CreateUserId(), request);
+
+        // Assert
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorCode.Should().Be("INVALID_PAYMENT_METHOD");
+    }
+
+    [Fact]
+    public async Task UpdateTransactionAsync_WithoutPaymentMethod_KeepsExistingValue()
+    {
+        // Arrange
+        var sut = CreateSut();
+        var userId = CreateUserId();
+        var tx = await SeedTransactionAsync(userId, description: "Voucher Lunch", paymentMethod: PaymentMethod.MealVouchers);
+
+        // Act
+        var result = await sut.UpdateTransactionAsync(userId, tx.Id,
+            new UpdateTransactionRequest(tx.Date, 20m, "Voucher Lunch", TransactionType.Expense));
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.PaymentMethod.Should().Be(PaymentMethod.MealVouchers);
+    }
+
+    [Fact]
+    public async Task UpdateTransactionAsync_WithPaymentMethod_ChangesIt()
+    {
+        // Arrange
+        var sut = CreateSut();
+        var userId = CreateUserId();
+        var tx = await SeedTransactionAsync(userId, description: "Lunch");
+
+        // Act
+        var result = await sut.UpdateTransactionAsync(userId, tx.Id,
+            new UpdateTransactionRequest(tx.Date, tx.Amount, "Lunch", TransactionType.Expense, PaymentMethod: PaymentMethod.Cash));
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        await using var context = await _fixture.CreateContextAsync();
+        (await context.Transactions.SingleAsync(t => t.Id == tx.Id)).PaymentMethod.Should().Be(PaymentMethod.Cash);
     }
 
     [Fact]

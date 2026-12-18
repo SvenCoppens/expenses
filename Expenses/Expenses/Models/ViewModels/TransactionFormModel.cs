@@ -19,6 +19,8 @@ public class TransactionFormModel
 
     public TransactionType Type { get; set; } = TransactionType.Expense;
 
+    public PaymentMethod PaymentMethod { get; set; } = PaymentMethod.Bank;
+
     public Guid? CategoryId { get; set; }
 
     public Guid? SubcategoryId { get; set; }
@@ -33,7 +35,8 @@ public class TransactionFormModel
         Type: Type,
         CategoryId: CategoryId,
         SubcategoryId: SubcategoryId,
-        Notes: Notes?.Trim()
+        Notes: Notes?.Trim(),
+        PaymentMethod: PaymentMethod
     );
 
     public void Reset()
@@ -42,6 +45,7 @@ public class TransactionFormModel
         Amount = 0m;
         Description = string.Empty;
         Type = TransactionType.Expense;
+        PaymentMethod = PaymentMethod.Bank;
         CategoryId = null;
         SubcategoryId = null;
         Notes = null;

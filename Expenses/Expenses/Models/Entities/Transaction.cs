@@ -10,6 +10,7 @@ public class Transaction
     public decimal Amount { get; set; }
     public string Description { get; set; } = string.Empty;
     public TransactionType Type { get; set; } = TransactionType.Expense;
+    public PaymentMethod PaymentMethod { get; set; } = PaymentMethod.Bank;
     public Guid? CategoryId { get; set; }
     public Guid? SubcategoryId { get; set; }
     public string? Notes { get; set; }

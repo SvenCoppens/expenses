@@ -3,6 +3,7 @@ using Expenses.Common;
 using Expenses.Data;
 using Expenses.Models.DTOs;
 using Expenses.Models.Entities;
+using Expenses.Models.Enums;
 using Expenses.Services.Rules;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -334,6 +335,7 @@ public class JsonImportService(
                     CategoryId = categoryId,
                     SubcategoryId = subcategoryId,
                     Notes = notes,
+                    PaymentMethod = Enum.IsDefined(row.PaymentMethod) ? row.PaymentMethod : PaymentMethod.Bank,
                     CreatedAtUtc = utcNow
                 });
             }
