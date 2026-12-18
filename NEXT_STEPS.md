@@ -1,22 +1,35 @@
 # Next Steps & Roadmap
 
-## 0. Planned Features With Specs (start a new session per feature)
-Each spec is self-contained: background with file references, acceptance criteria, tests and open questions.
+## Product goal (drives the order below)
+A budgeting and decision tool: show where money goes, where spending is too high and where it can be saved; compare categories between months and years; flag outliers; later, help decide how to spend and invest better. The app runs locally only, so security hardening for public exposure is not a priority (sections 2 and 4 below).
+
+## 0. Prioritized Features (start a new session per feature)
+Each spec is self-contained: background with file references, acceptance criteria, tests and open questions. Features marked "Spec to write" get their spec in `agents/specs/feature-*.md` as the first step of their session, agreed with the user before implementing.
 
 | Order | Feature | Spec | Status |
 |---|---|---|---|
-| 1 | Refunds & reimbursements (refund reduces its category's spend instead of counting as income) | `agents/specs/feature-refunds.md` | Done |
-| 1b | Transaction groups (evening out, trip: expenses + refunds as one item or separate) and "Mark as refund" rule action (refunds phase 2) | `agents/specs/feature-transaction-groups.md` | Done |
-| 2 | "Paid with" filter on the Home dashboard | `agents/specs/feature-dashboard-payment-method-filter.md` | Planned |
-| 3 | Apply category rules during CSV import | `agents/specs/feature-csv-import-category-rules.md` | Idea, not yet approved |
+| 1 | **[Security] Package update:** `Microsoft.AspNetCore.Identity.EntityFrameworkCore` 10.0.9 has advisory `GHSA-47j5-f64q-w7xc` (`NU1902`, moderate). Update to the latest 10.0.x patch together with all `Microsoft.AspNetCore.*` / `Microsoft.EntityFrameworkCore.*` packages so versions stay aligned; run the full test suite. | none needed | Planned |
+| 2 | **Fixed vs. variable costs:** a flag on main categories (e.g. Wonen, Verzekeringen, Abonnementen = fixed) so the dashboard and later analyses split fixed costs (renegotiate/cancel) from variable ones (control monthly). | Spec to write | Planned |
+| 3 | **Category trends & comparison page:** per category month by month; this month vs. its 6/12-month average, vs. the same month last year, and year vs. year; a category × month table with colour shading to spot drift. | Spec to write | Planned |
+| 4 | **Outliers & signals:** category spikes (e.g. > 40% above its 6-month median), unusually large transactions for a merchant/category, price increases on recurring payments, new merchants this month. | Spec to write | Planned |
+| 5 | **Recurring payments & subscriptions:** detect repeating payments (same merchant, similar amount, monthly/yearly rhythm), show the yearly cost of each, link to fixed/variable. | Spec to write | Planned |
+| 6 | **Budgets per category:** monthly budget per main category, progress bars on Home, "on track for €X by month end" projection; suggest budget amounts from the trends in #3. | Spec to write | Planned |
+| 7 | **Data quality** (pick up whenever uncategorized spending gets in the way): see "Data quality items" below. | see below | Planned |
+| 8 | "Paid with" filter on the Home dashboard | `agents/specs/feature-dashboard-payment-method-filter.md` | Planned |
+| 9 | **Savings insights:** savings rate trend and goals ("18% this year vs. 12% last year"), "what if" savings ("Restaurant back to its 2025 average frees €1,100/year"). | Spec to write | Idea |
+| 10 | Multi-account tracking & net worth (section 1) - basis for tracking savings and investments. | Spec to write | Idea |
+| - | Refunds & reimbursements | `agents/specs/feature-refunds.md` | Done |
+| - | Transaction groups and "Mark as refund" rule action | `agents/specs/feature-transaction-groups.md` | Done |
 
-### Smaller items (no spec needed)
-- **[Security] Update `Microsoft.AspNetCore.Identity.EntityFrameworkCore`** (`Expenses/Expenses/Expenses.csproj`, currently 10.0.9): build warning `NU1902`, advisory `GHSA-47j5-f64q-w7xc` (moderate). Update to the latest 10.0.x patch together with the other `Microsoft.AspNetCore.*` / `Microsoft.EntityFrameworkCore.*` packages so versions stay aligned, then run the full test suite.
-- **Dutch PayPal CSV headers (idea):** `PayPalActivityParser` only recognises the English activity-download headers (Date, Name, Type, Status, Gross, Item Title). Accept the Dutch export headers too, or keep documenting "download in English".
+### Data quality items
+- **Apply category rules during CSV import** (`agents/specs/feature-csv-import-category-rules.md`, idea, not yet approved): new rows arrive categorized.
+- **Uncategorized health indicator** (idea): how much of the period's spending is still uncategorized, with a link to those transactions.
+- **PayPal foreign-currency purchases:** `PayPalActivityParser` ignores the `Currency` column, so a purchase in another currency never matches its EUR bank debit. Pair the purchase with its EUR "General Currency Conversion" row and match on the EUR amount.
+- **Dutch PayPal CSV headers:** `PayPalActivityParser` only recognises the English activity-download headers (Date, Name, Type, Status, Gross, Item Title). Accept the Dutch export headers too, or keep documenting "download in English".
 
-### Ideas (not decided)
-- **Fixed vs. variable costs:** a flag on main categories so the dashboard can split fixed costs (Wonen, Verzekeringen, Abonnementen) from variable ones.
-- **Budgets per category:** monthly budget per main category with progress bars on Home.
+### Optional leftovers (not planned)
+- `PaymentMethod` column in the CSV export.
+- Per-category split of each transaction group on the Transaction groups page.
 
 ### Done recently (for context)
 - Payment method on transactions (`PaymentMethod` enum: Bank, Maaltijdcheques, Mobiliteitsbudget, Cash): set on import, add and edit; "Paid with" filter on Transactions and CSV export.
@@ -26,7 +39,7 @@ Each spec is self-contained: background with file references, acceptance criteri
 
 ---
 
-## 1. Multi-Account Tracking (High Priority Feature)
+## 1. Multi-Account Tracking (order 10 in the table above)
 - **Partly covered:** transactions now carry a `PaymentMethod` (Bank, MealVouchers, MobilityBudget, Cash). A full `Account` entity would replace or extend that enum; migrate existing `PaymentMethod` values into accounts instead of adding a second, parallel concept.
 - Introduce an `Account` entity (e.g., Checking, Savings, Stocks/Investments, Meal Vouchers, Cash) scoped per user.
 - Link `Transaction` records to an `AccountId` (and optional destination account for `Transfer` transactions so transfers move balances between accounts without distorting income/expense totals).
@@ -35,7 +48,9 @@ Each spec is self-contained: background with file references, acceptance criteri
 
 ---
 
-## 2. [Important] Authentication, Registration, Password Policy & Admin Access Hardening
+## 2. Authentication, Registration, Password Policy & Admin Access Hardening (deferred)
+> Deferred: the app only runs locally. Becomes **[Important]** before the app is ever reachable from another machine or the internet.
+
 - **Gate or Disable Public Registration:** For a personal/single-user app, disable `/Account/Register` (or gate it behind an invite/admin flag) so unauthorized users cannot create accounts.
 - **Email Verification & Admin Role:** Enable `options.SignIn.RequireConfirmedAccount = true` with a real `IEmailSender<ApplicationUser>` if multi-user registration remains open, and assign the `Admin` role explicitly instead of relying solely on unverified email claims matching `Admin:AllowedEmails`.
 - **Secrets & Config Hygiene:** Remove `Admin:AllowedEmails` from committed `Expenses/appsettings.json` and provide it via environment variables or .NET User Secrets.
@@ -50,7 +65,9 @@ Each spec is self-contained: background with file references, acceptance criteri
 
 ---
 
-## 4. Reverse Proxy, Host Filtering & Security Response Headers
+## 4. Reverse Proxy, Host Filtering & Security Response Headers (deferred)
+> Deferred for the same reason as section 2: only needed once the app is hosted behind a proxy or exposed.
+
 - **Reverse Proxy Support:** Configure `UseForwardedHeaders()` in `Expenses/Program.cs` so `UseHttpsRedirection()` and scheme/client-IP resolution work reliably behind Docker/Nginx/Caddy/Traefik.
 - **Host Header Protection:** Replace `"AllowedHosts": "*"` in production configuration with the actual hostname(s).
 - **Security Headers:** Add response header middleware for `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` (or CSP `frame-ancestors 'none'`), and `Referrer-Policy: strict-origin-when-cross-origin`.
@@ -58,6 +75,8 @@ Each spec is self-contained: background with file references, acceptance criteri
 ---
 
 ## 5. Code Quality, Performance & Test Tooling
+> Paging and SQL-level aggregations become relevant once the trends/outlier analyses (orders 3-4) run over several years of data: revisit them then.
+
 - **Deduplicate Import Logic:** Extract shared duplicate-detection setup and category/subcategory upsert logic from `CsvImportService` and `JsonImportService` into a common helper, and align field limits (e.g., `Notes` max length: 500 in `JsonImportService` vs. 1000 in `TransactionConfiguration`).
 - **Transaction Pagination:** Add server-side paging to `TransactionService.GetTransactionsAsync` and `Transactions.razor` so large histories don't load unbounded rows into the Blazor circuit.
 - **SQL-Level Dashboard Aggregations:** Move `DashboardService.GetDashboardSummaryAsync` totals, monthly trends, and category sums from in-memory LINQ to SQL aggregations.
