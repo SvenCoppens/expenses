@@ -316,6 +316,49 @@ public sealed class DashboardTests : BunitTestContext
     }
 
     [Fact]
+    public void Dashboard_ViewSwitch_DefaultsToTransactionGroupsAndReloadsInItemsView()
+    {
+        MockDashboardService
+            .GetDashboardSummaryAsync(DefaultUserId, Arg.Any<DateOnly?>(), Arg.Any<DateOnly?>(), Arg.Any<DashboardViewMode>(), Arg.Any<CancellationToken>())
+            .Returns(Result<DashboardSummaryDto>.Success(CreateSampleSummary()));
+
+        var cut = RenderComponent<Home>();
+
+        cut.Find("[data-testid='view-mode-transaction-groups']").GetAttribute("aria-pressed").Should().Be("true");
+        MockDashboardService.Received(1).GetDashboardSummaryAsync(
+            DefaultUserId, Arg.Any<DateOnly?>(), Arg.Any<DateOnly?>(), DashboardViewMode.TransactionGroups, Arg.Any<CancellationToken>());
+
+        cut.Find("[data-testid='view-mode-items']").Click();
+
+        cut.Find("[data-testid='view-mode-items']").GetAttribute("aria-pressed").Should().Be("true");
+        MockDashboardService.Received(1).GetDashboardSummaryAsync(
+            DefaultUserId, Arg.Any<DateOnly?>(), Arg.Any<DateOnly?>(), DashboardViewMode.Items, Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(0, null)]
+    [InlineData(1, "1 transaction group extends beyond this period")]
+    [InlineData(2, "2 transaction groups extend beyond this period")]
+    public void Dashboard_TransactionGroupsBeyondPeriod_ShowsBoundaryHintOnlyWhenPresent(int count, string? expectedHint)
+    {
+        MockDashboardService
+            .GetDashboardSummaryAsync(DefaultUserId, Arg.Any<DateOnly?>(), Arg.Any<DateOnly?>(), Arg.Any<DashboardViewMode>(), Arg.Any<CancellationToken>())
+            .Returns(Result<DashboardSummaryDto>.Success(CreateSampleSummary() with { TransactionGroupsBeyondPeriodCount = count }));
+
+        var cut = RenderComponent<Home>();
+
+        var hints = cut.FindAll("[data-testid='transaction-groups-boundary-hint']");
+        if (expectedHint is null)
+        {
+            hints.Should().BeEmpty();
+        }
+        else
+        {
+            hints.Should().ContainSingle().Which.TextContent.Should().Contain(expectedHint);
+        }
+    }
+
+    [Fact]
     public void Dashboard_ChangingPresetToAllTime_ReloadsWithNullDateBounds()
     {
         MockDashboardService

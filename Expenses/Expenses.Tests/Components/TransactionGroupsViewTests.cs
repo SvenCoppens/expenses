@@ -89,6 +89,22 @@ public sealed class TransactionGroupsViewTests : BunitTestContext
     }
 
     [Fact]
+    public void Transactions_PaidWithMatchesOneMember_ShowsGroupWithFullNetAndOnlyThatMember()
+    {
+        // The service returns only the members paid with the selected method; the group still counts in full.
+        var tapasWithVouchers = Tapas with { PaymentMethod = PaymentMethod.MealVouchers };
+        ReturnTransactions(tapasWithVouchers);
+
+        var cut = RenderComponent<Transactions>();
+
+        var groupRow = cut.Find("[data-testid='transaction-group-row-Barcelona']");
+        groupRow.QuerySelector("[data-testid='transaction-group-net']")!.TextContent.Trim().Should().Be("-€460.00");
+        cut.FindAll("tr.transaction-group-member").Should().Contain(r => r.TextContent.Contains("Tapas") && r.TextContent.Contains("120.00"));
+        cut.Markup.Should().NotContain("Hotel");
+        cut.Find("[data-testid='summary-total-expenses']").TextContent.Should().Contain("460.00", "a shown group counts with its full net");
+    }
+
+    [Fact]
     public void Transactions_ShowAll_ExpandsGroupAndDimsNonMatchingMembers()
     {
         ReturnTransactions(Tapas);

@@ -546,6 +546,23 @@ public sealed class DashboardServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task GetDashboardSummaryAsync_ItemsView_GroupStraddlingPeriod_CountsOnlyInPeriodMembersAndReportsHint()
+    {
+        var userId = await SeedUserAsync();
+        await SeedTransactionGroupAsync(userId, "Renovation",
+            (new DateOnly(2026, 4, 28), 300m, "Paint", TransactionType.Expense, null),
+            (new DateOnly(2026, 5, 10), 200m, "Tiles", TransactionType.Expense, null));
+        await SeedTransactionGroupAsync(userId, "Dinner",
+            (new DateOnly(2026, 5, 15), 90m, "Restaurant", TransactionType.Expense, null),
+            (new DateOnly(2026, 5, 16), 30m, "Payback", TransactionType.Refund, null));
+
+        var may = await _sut.GetDashboardSummaryAsync(userId, new DateOnly(2026, 5, 1), new DateOnly(2026, 5, 31), DashboardViewMode.Items);
+
+        may.Value!.TotalExpenses.Should().Be(260m, "only the May members count in the Items view: 200 + 90 - 30");
+        may.Value.TransactionGroupsBeyondPeriodCount.Should().Be(1, "only Renovation has a member outside May");
+    }
+
+    [Fact]
     public async Task GetDashboardSummaryAsync_TransactionGroupWithNegativeNet_CountsAsRefund()
     {
         // A group that got more back than it cost (e.g. a deposit returned with interest).

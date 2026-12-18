@@ -100,6 +100,61 @@ public sealed class DatabaseBackupServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task CreateSnapshotAndRestore_WithTransactionGroupsAndRefundRule_RestoresNewSchema()
+    {
+        // Arrange: data in the tables and columns added for transaction groups and refunds.
+        await using (var ctx = new ApplicationDbContext(CreateOptions(_dbPath)))
+        {
+            await ctx.Database.EnsureCreatedAsync();
+            ctx.Users.Add(new ApplicationUser { Id = "u1", UserName = "u1@test.com", Email = "u1@test.com" });
+            var food = new Category { UserId = "u1", Name = "Food", DisplayOrder = 1 };
+            var group = new TransactionGroup { UserId = "u1", Name = "Barcelona" };
+            ctx.Categories.Add(food);
+            ctx.Transactions.AddRange(
+                new Transaction
+                {
+                    UserId = "u1", Date = new DateOnly(2026, 5, 2), Amount = 400m,
+                    Description = "Hotel", Type = TransactionType.Expense, TransactionGroup = group
+                },
+                new Transaction
+                {
+                    UserId = "u1", Date = new DateOnly(2026, 5, 3), Amount = 60m,
+                    Description = "Payback", Type = TransactionType.Refund, TransactionGroup = group
+                });
+            ctx.CategoryRules.Add(new CategoryRule
+            {
+                UserId = "u1", Name = "Tikkie", Priority = 1, IsEnabled = true, MatchField = RuleMatchField.Description,
+                MatchType = RuleMatchType.Contains, Pattern = "TIKKIE", CategoryId = food.Id, MarkAsRefund = true
+            });
+            await ctx.SaveChangesAsync();
+        }
+
+        var snapshot = await _sut.CreateSnapshotAsync();
+        snapshot.IsSuccess.Should().BeTrue();
+
+        // Mutate after the snapshot: dissolve the group.
+        await using (var ctx = new ApplicationDbContext(CreateOptions(_dbPath)))
+        {
+            ctx.TransactionGroups.RemoveRange(ctx.TransactionGroups);
+            await ctx.SaveChangesAsync();
+        }
+
+        // Act
+        await using var restoreStream = new MemoryStream(snapshot.Value!.Content);
+        var restore = await _sut.RestoreSnapshotAsync(restoreStream);
+
+        // Assert
+        restore.IsSuccess.Should().BeTrue(restore.ErrorMessage);
+        await using (var ctx = new ApplicationDbContext(CreateOptions(_dbPath)))
+        {
+            var group = await ctx.TransactionGroups.Include(g => g.Transactions).SingleAsync();
+            group.Name.Should().Be("Barcelona");
+            group.Transactions.Should().HaveCount(2).And.Contain(t => t.Type == TransactionType.Refund);
+            (await ctx.CategoryRules.SingleAsync()).MarkAsRefund.Should().BeTrue();
+        }
+    }
+
+    [Fact]
     public async Task RestoreSnapshotAsync_NonSqliteBytes_ReturnsInvalidSqliteFileError()
     {
         await using var ms = new MemoryStream(Encoding.UTF8.GetBytes(new string('A', 256)));

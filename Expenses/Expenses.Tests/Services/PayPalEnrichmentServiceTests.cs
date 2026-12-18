@@ -171,6 +171,74 @@ public class PayPalEnrichmentServiceTests : IClassFixture<SqliteTestDbFixture>
         result.Value.MatchedRows.First(r => r.TransactionId == txDay2.Id).MerchantName.Should().Be("Merchant Two");
     }
 
+    [Fact]
+    public async Task PreviewAndApply_MarkAsRefundRule_TurnsIncomingPayPalPaymentIntoRefund()
+    {
+        // Arrange: a friend pays back their share through PayPal.
+        var userId = "pp-user-" + Guid.NewGuid();
+        var restaurant = new Category { UserId = userId, Name = "Restaurant", DisplayOrder = 1 };
+        var bankTx = new Transaction
+        {
+            UserId = userId,
+            Date = new DateOnly(2026, 10, 6),
+            Amount = 35m,
+            Description = "PAYPAL TRANSFER 1061234567890",
+            Type = TransactionType.Income
+        };
+
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.Users.Add(new ApplicationUser { Id = userId, UserName = userId, Email = $"{userId}@test.local" });
+            ctx.Categories.Add(restaurant);
+            ctx.Transactions.Add(bankTx);
+            ctx.CategoryRules.Add(new CategoryRule
+            {
+                UserId = userId,
+                Name = "Jan pays back",
+                Priority = 1,
+                IsEnabled = true,
+                MatchField = RuleMatchField.Recipient,
+                MatchType = RuleMatchType.Contains,
+                Pattern = "Jan Peeters",
+                CategoryId = restaurant.Id,
+                MarkAsRefund = true
+            });
+            await ctx.SaveChangesAsync();
+        }
+
+        const string payPalCsv = """
+            Date,Name,Type,Status,Gross
+            05/10/2026,"Jan Peeters",Mobile Payment,Completed,35.00
+            """;
+
+        var service = CreateService();
+
+        // Act - Preview
+        var preview = await service.PreviewEnrichmentAsync(userId, payPalCsv);
+
+        // Assert - Preview
+        preview.IsSuccess.Should().BeTrue();
+        var row = preview.Value!.MatchedRows.Should().ContainSingle().Subject;
+        row.ProposedType.Should().Be(TransactionType.Refund);
+        row.ProposedCategoryId.Should().Be(restaurant.Id);
+
+        // Act - Apply
+        var apply = await service.ApplyEnrichmentAsync(userId,
+        [
+            new PayPalEnrichApplyItem(row.TransactionId, row.ProposedDescription, row.ProposedNotes,
+                row.ProposedCategoryId, row.ProposedSubcategoryId, row.ProposedType)
+        ]);
+
+        // Assert - Apply
+        apply.IsSuccess.Should().BeTrue();
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            var updated = await ctx.Transactions.SingleAsync(t => t.Id == bankTx.Id);
+            updated.Type.Should().Be(TransactionType.Refund);
+            updated.CategoryId.Should().Be(restaurant.Id);
+        }
+    }
+
     [Theory]
     [InlineData(7, true)]   // SEPA direct debit booked a week after the purchase
     [InlineData(10, true)]

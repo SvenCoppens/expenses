@@ -285,4 +285,147 @@ public class JsonImportServiceTests : IClassFixture<SqliteTestDbFixture>
         preview.Rows[2].Transaction.CategoryName.Should().BeNull();
         preview.Rows[2].MatchedRuleName.Should().BeNull();
     }
+
+    [Fact]
+    public async Task PreviewImportAsync_MarkAsRefundRule_TurnsIncomingPaymentIntoRefundButNotOutgoing()
+    {
+        // Arrange
+        var userId = "json-user-refund-" + Guid.NewGuid();
+        var food = new Category { UserId = userId, Name = "Food", DisplayOrder = 1 };
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.Users.Add(new ApplicationUser { Id = userId, UserName = userId, Email = $"{userId}@test.local" });
+            ctx.Categories.Add(food);
+            ctx.CategoryRules.Add(new CategoryRule
+            {
+                UserId = userId,
+                Name = "Tikkie paybacks",
+                Priority = 1,
+                IsEnabled = true,
+                MatchField = RuleMatchField.Description,
+                MatchType = RuleMatchType.Contains,
+                Pattern = "TIKKIE",
+                CategoryId = food.Id,
+                MarkAsRefund = true
+            });
+            await ctx.SaveChangesAsync();
+        }
+
+        const string json = """
+            [
+              { "date": "2026-11-27", "amount": 25.00, "description": "TIKKIE Jan dinner", "isIncoming": true },
+              { "date": "2026-11-27", "amount": 80.00, "description": "TIKKIE payment to Jan", "isIncoming": false }
+            ]
+            """;
+
+        // Act
+        var result = await CreateService().PreviewImportAsync(userId, json);
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        var incoming = result.Value!.Rows.Single(r => r.Transaction.Description == "TIKKIE Jan dinner");
+        incoming.Transaction.Type.Should().Be(TransactionType.Refund);
+        incoming.Transaction.CategoryName.Should().Be("Food");
+        incoming.MatchedRuleName.Should().Be("Tikkie paybacks");
+
+        var outgoing = result.Value.Rows.Single(r => r.Transaction.Description == "TIKKIE payment to Jan");
+        outgoing.Transaction.Type.Should().Be(TransactionType.Expense, "a rule never turns outgoing money into a refund");
+        outgoing.Transaction.CategoryName.Should().Be("Food");
+    }
+
+    [Fact]
+    public async Task ConfirmImportAsync_TransactionGroupName_ReusesExistingGroupIgnoringCaseAndCreatesMissingOne()
+    {
+        // Arrange
+        var userId = "json-user-group-" + Guid.NewGuid();
+        var existingGroup = new TransactionGroup { UserId = userId, Name = "Barcelona trip" };
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.Users.Add(new ApplicationUser { Id = userId, UserName = userId, Email = $"{userId}@test.local" });
+            ctx.TransactionGroups.Add(existingGroup);
+            await ctx.SaveChangesAsync();
+        }
+
+        var selected = new List<ParsedJsonTransaction>
+        {
+            new(1, new DateOnly(2026, 6, 3), 120m, "Tapas", TransactionType.Expense, TransactionGroupName: "barcelona TRIP"),
+            new(2, new DateOnly(2026, 6, 5), 40m, "Payback Jan", TransactionType.Refund, TransactionGroupName: "Barcelona trip"),
+            new(3, new DateOnly(2026, 7, 1), 60m, "Cinema", TransactionType.Expense, TransactionGroupName: "Movie night"),
+            new(4, new DateOnly(2026, 7, 1), 2000m, "Salary", TransactionType.Income, TransactionGroupName: "Movie night"),
+            new(5, new DateOnly(2026, 7, 2), 15m, "Bakery", TransactionType.Expense)
+        };
+
+        // Act
+        var result = await CreateService().ConfirmImportAsync(userId, selected, totalParsedCount: 5);
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            var groups = await ctx.TransactionGroups.Where(g => g.UserId == userId).ToListAsync();
+            groups.Should().HaveCount(2);
+            groups.Should().ContainSingle(g => g.Name == "Movie night");
+
+            var txs = await ctx.Transactions.Where(t => t.UserId == userId).ToListAsync();
+            txs.Single(t => t.Description == "Tapas").TransactionGroupId.Should().Be(existingGroup.Id);
+            txs.Single(t => t.Description == "Payback Jan").TransactionGroupId.Should().Be(existingGroup.Id);
+            txs.Single(t => t.Description == "Cinema").TransactionGroupId.Should().Be(groups.Single(g => g.Name == "Movie night").Id);
+            txs.Single(t => t.Description == "Salary").TransactionGroupId.Should().BeNull("income can't be in a transaction group");
+            txs.Single(t => t.Description == "Bakery").TransactionGroupId.Should().BeNull();
+        }
+    }
+
+    [Fact]
+    public async Task PreviewAndConfirm_DuplicateRowWithOtherGroup_LeavesExistingTransactionInItsGroup()
+    {
+        // Arrange: the transaction already exists in "Weekend Ghent"; the file puts it in "Weekend Bruges".
+        var userId = "json-user-dupgroup-" + Guid.NewGuid();
+        var ghent = new TransactionGroup { UserId = userId, Name = "Weekend Ghent" };
+        var existing = new Transaction
+        {
+            UserId = userId,
+            Date = new DateOnly(2026, 8, 10),
+            Amount = 95m,
+            Description = "Hotel",
+            Type = TransactionType.Expense,
+            TransactionGroup = ghent
+        };
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.Users.Add(new ApplicationUser { Id = userId, UserName = userId, Email = $"{userId}@test.local" });
+            ctx.Transactions.Add(existing);
+            await ctx.SaveChangesAsync();
+        }
+
+        const string json = """
+            [
+              { "date": "2026-08-10", "amount": 95.00, "description": "Hotel", "type": "Expense", "transactionGroup": "Weekend Bruges" },
+              { "date": "2026-08-11", "amount": 30.00, "description": "Museum", "type": "Expense", "transactionGroup": "Weekend Ghent" }
+            ]
+            """;
+
+        var service = CreateService();
+
+        // Act: import what the preview selects by default.
+        var preview = await service.PreviewImportAsync(userId, json);
+        preview.IsSuccess.Should().BeTrue();
+        preview.Value!.Rows.Single(r => r.Transaction.Description == "Hotel").IsDuplicate.Should().BeTrue();
+        var selected = preview.Value.Rows.Where(r => r.SelectedByDefault).Select(r => r.Transaction).ToList();
+        var result = await service.ConfirmImportAsync(userId, selected, totalParsedCount: 2);
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            var hotel = await ctx.Transactions.SingleAsync(t => t.UserId == userId && t.Description == "Hotel");
+            hotel.Id.Should().Be(existing.Id);
+            hotel.TransactionGroupId.Should().Be(ghent.Id);
+
+            var museum = await ctx.Transactions.SingleAsync(t => t.UserId == userId && t.Description == "Museum");
+            museum.TransactionGroupId.Should().Be(ghent.Id);
+
+            (await ctx.TransactionGroups.AnyAsync(g => g.UserId == userId && g.Name == "Weekend Bruges"))
+                .Should().BeFalse("a skipped duplicate must not create its group");
+        }
+    }
 }

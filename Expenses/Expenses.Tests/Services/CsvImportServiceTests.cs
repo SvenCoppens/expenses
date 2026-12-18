@@ -200,6 +200,58 @@ public class CsvImportServiceTests : IClassFixture<SqliteTestDbFixture>
     }
 
     [Fact]
+    public async Task PreviewAndConfirm_DuplicateRowWithOtherGroup_LeavesExistingTransactionInItsGroup()
+    {
+        // Arrange: the transaction already exists in "Weekend Ghent"; the file puts it in "Weekend Bruges".
+        var userId = "csv-user-dupgroup-" + Guid.NewGuid();
+        var ghent = new TransactionGroup { UserId = userId, Name = "Weekend Ghent" };
+        var existing = new Transaction
+        {
+            UserId = userId,
+            Date = new DateOnly(2026, 8, 10),
+            Amount = 95m,
+            Description = "Hotel",
+            Type = TransactionType.Expense,
+            TransactionGroup = ghent
+        };
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.Users.Add(new ApplicationUser { Id = userId, UserName = userId, Email = $"{userId}@test.local" });
+            ctx.Transactions.Add(existing);
+            await ctx.SaveChangesAsync();
+        }
+
+        const string csv = """
+            Date,Amount,Description,Category,Subcategory,TransactionType,TransactionGroup
+            2026-08-10,95.00,Hotel,,,Expense,Weekend Bruges
+            2026-08-11,30.00,Museum,,,Expense,Weekend Ghent
+            """;
+
+        var service = CreateService();
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(csv));
+
+        // Act: import what the preview selects by default.
+        var preview = await service.PreviewImportAsync(userId, stream, "export.csv", stream.Length);
+        preview.IsSuccess.Should().BeTrue(preview.ErrorMessage);
+        preview.Value!.Rows.Single(r => r.Transaction.Description == "Hotel").IsDuplicate.Should().BeTrue();
+        var selected = preview.Value.Rows.Where(r => r.SelectedByDefault).Select(r => r.Transaction).ToList();
+        var result = await service.ConfirmImportAsync(userId, selected, totalParsedCount: 2);
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        await using var verifyCtx = await _fixture.Factory.CreateDbContextAsync();
+        var hotel = await verifyCtx.Transactions.SingleAsync(t => t.UserId == userId && t.Description == "Hotel");
+        hotel.Id.Should().Be(existing.Id);
+        hotel.TransactionGroupId.Should().Be(ghent.Id);
+
+        var museum = await verifyCtx.Transactions.SingleAsync(t => t.UserId == userId && t.Description == "Museum");
+        museum.TransactionGroupId.Should().Be(ghent.Id);
+
+        (await verifyCtx.TransactionGroups.AnyAsync(g => g.UserId == userId && g.Name == "Weekend Bruges"))
+            .Should().BeFalse("a skipped duplicate must not create its group");
+    }
+
+    [Fact]
     public async Task PreviewImportAsync_InvalidFileExtension_ReturnsFailure()
     {
         // Arrange

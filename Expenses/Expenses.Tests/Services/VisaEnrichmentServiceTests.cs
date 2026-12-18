@@ -156,6 +156,72 @@ public class VisaEnrichmentServiceTests : IClassFixture<SqliteTestDbFixture>
     }
 
     [Fact]
+    public async Task PreviewEnrichmentAsync_MarkAsRefundRule_TurnsCardCreditIntoRefundButNotPurchase()
+    {
+        // Arrange: a returned order credited back on the card, next to the original purchase.
+        var userId = "visa-refund-" + Guid.NewGuid();
+        var clothing = new Category { UserId = userId, Name = "Clothing", DisplayOrder = 1 };
+
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.Categories.Add(clothing);
+            ctx.CategoryRules.Add(new CategoryRule
+            {
+                UserId = userId,
+                Name = "Zalando",
+                Priority = 1,
+                IsEnabled = true,
+                MatchField = RuleMatchField.Description,
+                MatchType = RuleMatchType.Contains,
+                Pattern = "Zalando",
+                CategoryId = clothing.Id,
+                MarkAsRefund = true
+            });
+            await ctx.SaveChangesAsync();
+        }
+
+        const string visaJson = """
+        {
+            "data": [
+                {
+                    "month": "10",
+                    "year": "2026",
+                    "transactions": [
+                        {
+                            "amount": 107.95,
+                            "destAccount": "Zalando SE Berlin",
+                            "operationDate": "2026-10-02T10:00:00.000Z",
+                            "typeOperationCode": "D",
+                            "isUpcoming": false
+                        },
+                        {
+                            "amount": 49.95,
+                            "destAccount": "Zalando SE Berlin",
+                            "operationDate": "2026-10-12T10:00:00.000Z",
+                            "typeOperationCode": "C",
+                            "isUpcoming": false
+                        }
+                    ]
+                }
+            ]
+        }
+        """;
+
+        // Act
+        var result = await CreateService().PreviewEnrichmentAsync(userId, visaJson);
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        var credit = result.Value!.Rows.Single(r => r.Amount == 49.95m);
+        credit.Type.Should().Be(TransactionType.Refund);
+        credit.ProposedCategoryId.Should().Be(clothing.Id);
+
+        var purchase = result.Value.Rows.Single(r => r.Amount == 107.95m);
+        purchase.Type.Should().Be(TransactionType.Expense, "a rule never turns a purchase into a refund");
+        purchase.ProposedCategoryId.Should().Be(clothing.Id);
+    }
+
+    [Fact]
     public async Task PreviewEnrichmentAsync_FlagsAlreadyImportedVisaItemsAsDuplicates()
     {
         // Arrange

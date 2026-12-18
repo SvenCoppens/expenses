@@ -3,6 +3,11 @@
 This file serves as the root context file for all agents working on this project. 
 To preserve context and maximize prompt efficiency, DO NOT preemptively load all standards files. Load them dynamically ONLY when editing files under their specific domains.
 
+## Agent Working Rules (mandatory)
+- **Files are read, searched and edited only with the dedicated file tools** (Read, Grep, Glob, Edit, Write). Never use shell commands for this: no `cat`, `sed`, `head`, `tail`, `grep`, `ls`, `find`, `awk`, `wc`, and no Python or other scripts for bulk replacements. Run several Read/Grep calls in parallel instead of one combined shell command.
+- **The shell is only for** build, test and migration commands (`dotnet build`, `dotnet test`, `dotnet ef`) and git operations the user asked for. Use absolute paths, never `cd ...;` chains.
+- **Debug by reading and tracing the code.** Don't probe or seed the database with ad-hoc scripts unless the user asks.
+
 ## Project Overview
 - **Tech Stack**: C# 13 / .NET 10.0, ASP.NET Core Blazor Web App (`InteractiveServer` render mode), Entity Framework Core 10.0.9 (SQLite at `Data/app.db`), ASP.NET Core Identity with Passkey support.
 - **Domain Purpose**: Personal Expense Tracker supporting multi-channel ingestion (Screenshots/Vision OCR, Bank API JSON, and CSV bank statements), duplicate detection & filtering engine, and an extensible category hierarchy (developer-seeded and user-managed).

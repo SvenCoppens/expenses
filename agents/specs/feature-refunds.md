@@ -1,6 +1,6 @@
 # Feature: Refunds & Reimbursements - Architecture Plan
 
-Status: **In progress**: phase 1 implemented (2026-12-18), awaiting build and test run. Phase 2 (rule "Set type to") not started.
+Status: **Done** (2026-12-18): phase 1 built and all tests pass. Phase 2 shipped as the "Mark as refund" rule action in `feature-transaction-groups.md`.
 
 Decisions taken for the open questions (section 4):
 1. Surplus refunds: each category and subcategory is clamped at €0 and its `RefundSurplus` is shown as "Refunds exceeded spending by €X". Breakdown percentages are taken of the sum of the clamped amounts.
@@ -34,26 +34,26 @@ So a €700 reimbursement recorded as `Income` inflates income by €700 while t
 
 ### Acceptance Criteria
 
-- [ ] **New transaction type `Refund`** in `Models/Enums/TransactionType.cs` with value `4` (existing values 1-3 must not change: they are stored as integers in SQLite).
-- [ ] **A refund carries the category (and optional subcategory) of the expense it pays back.** A refund without a category is allowed and is netted against "Uncategorized".
-- [ ] **Dashboard netting** (`DashboardService`):
+- [x] **New transaction type `Refund`** in `Models/Enums/TransactionType.cs` with value `4` (existing values 1-3 must not change: they are stored as integers in SQLite).
+- [x] **A refund carries the category (and optional subcategory) of the expense it pays back.** A refund without a category is allowed and is netted against "Uncategorized".
+- [x] **Dashboard netting** (`DashboardService`):
   - `totalExpenses` = sum(Expense) - sum(Refund). It is not clamped per period, but a category's net spend is never shown below €0 in the breakdown (clamp per category at 0; a surplus refund is reported, not hidden - see Open Questions).
   - `totalIncome` excludes refunds; `netSaved`, `SavingsRatePercent`, monthly averages, burn rate and projected monthly expenses use the netted expense total.
   - `BuildCategoryBreakdown`: per category and per subcategory, spend = expenses - refunds.
   - `BuildMonthlyTrends` and `BuildPeriodComparisonAsync`: expenses per month / previous period are netted the same way.
   - `UncategorizedCount` / `UncategorizedAmount` include uncategorized refunds (as a reduction of the amount, counted as rows to review).
   - `BuildTopMerchants` and `LargestExpenses` stay **Expense-only** (a refund is not a merchant you spend at).
-- [ ] **Transactions page** (`Components/Pages/Transactions.razor`):
+- [x] **Transactions page** (`Components/Pages/Transactions.razor`):
   - `Refund` available in the type filter (`_typeFilterOptions`), the inline-edit type select, and `AddTransactionModal`.
   - Badge, amount colour and sign: shown as `+€700.00` with its own badge colour (e.g. `bg-warning-subtle`), see `GetTypeBadgeClass`, `GetAmountClass`, `FormatCurrency`.
   - Summary bar: "Total Expenses" shows the netted value; refunds are not added to "Total Income".
-- [ ] **Home page** (`Components/Pages/Home.razor`): recent-transactions sign/colour switch (around lines 413-420) handles `Refund`. The category drill-down link (`BuildCategoryTransactionsUrl`, which always adds `type=Expense`) must also include refunds, e.g. `type=Expense&type=Refund`, or drop the type for category links - check how `Transactions.razor` `ApplyQueryParameters` parses `type` first.
-- [ ] **Imports**:
+- [x] **Home page** (`Components/Pages/Home.razor`): recent-transactions sign/colour switch (around lines 413-420) handles `Refund`. The category drill-down link (`BuildCategoryTransactionsUrl`, which always adds `type=Expense`) must also include refunds, e.g. `type=Expense&type=Refund`, or drop the type for category links - check how `Transactions.razor` `ApplyQueryParameters` parses `type` first.
+- [x] **Imports**:
   - Standard CSV (`CsvTransactionParser`, `TransactionType` column) accepts `Refund` (case-insensitive) and exports it back (`CsvExportService`).
   - JSON: plain-format `"type": "Refund"` is accepted (`JsonTransactionParser.ResolveTransactionType`). Bank API items stay `Income` when `isIncoming` is true; the user turns them into refunds by editing or by a rule (see next item).
-- [ ] **Category rules** (`CategoryRule`, `CategoryRuleEvaluator`, `CategoryRules.razor`): `TransactionTypeFilter` can be `Refund`. **Phase 2 (optional, ask first):** an optional "Set type to" action on a rule so an incoming payment from a known friend becomes a Refund in category Restaurant automatically. This needs a new nullable column on `CategoryRules` and changes to JSON import preview, PayPal/Visa enrichment and "Apply to Existing Uncategorized".
-- [ ] **Category/rule JSON transfer** (`CategoryTransferService`): uses `JsonStringEnumConverter`, so `Refund` as a `TransactionTypeFilter` round-trips; add a test.
-- [ ] **No migration needed for the enum itself** (int column). Only the optional rule action in phase 2 needs one.
+- [x] **Category rules** (`CategoryRule`, `CategoryRuleEvaluator`, `CategoryRules.razor`): `TransactionTypeFilter` can be `Refund`. **Phase 2 (optional, ask first):** an optional "Set type to" action on a rule so an incoming payment from a known friend becomes a Refund in category Restaurant automatically. This needs a new nullable column on `CategoryRules` and changes to JSON import preview, PayPal/Visa enrichment and "Apply to Existing Uncategorized".
+- [x] **Category/rule JSON transfer** (`CategoryTransferService`): uses `JsonStringEnumConverter`, so `Refund` as a `TransactionTypeFilter` round-trips; add a test.
+- [x] **No migration needed for the enum itself** (int column). Only the optional rule action in phase 2 needs one.
 
 ### Non-Functional Requirements
 

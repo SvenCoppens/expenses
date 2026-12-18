@@ -165,6 +165,77 @@ public class CategoryTransferServiceTests : IClassFixture<SqliteTestDbFixture>
         rule.TransactionTypeFilter.Should().Be(TransactionType.Refund);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // an export made before the "Mark as refund" action existed
+    public async Task ExportThenImport_MarkAsRefundRule_RoundTripsAndOlderFileDefaultsToFalse(bool removePropertyFromFile)
+    {
+        // Arrange
+        var sourceUser = await CreateUserAsync("markrefund-source");
+        var targetUser = await CreateUserAsync("markrefund-target");
+        var food = new Category { UserId = sourceUser, Name = "Food", DisplayOrder = 1 };
+        await using (var ctx = await _fixture.Factory.CreateDbContextAsync())
+        {
+            ctx.Categories.Add(food);
+            ctx.CategoryRules.Add(new CategoryRule
+            {
+                UserId = sourceUser, Name = "Tikkie paybacks", Priority = 1, MatchField = RuleMatchField.Description,
+                MatchType = RuleMatchType.Contains, Pattern = "TIKKIE", CategoryId = food.Id,
+                TransactionTypeFilter = TransactionType.Income, MarkAsRefund = true
+            });
+            await ctx.SaveChangesAsync();
+        }
+
+        var service = CreateService();
+        var export = await service.ExportAsync(sourceUser);
+        export.IsSuccess.Should().BeTrue();
+        var json = Encoding.UTF8.GetString(export.Value!.Content);
+        json.Should().ContainEquivalentOf("markAsRefund");
+
+        if (removePropertyFromFile)
+        {
+            var root = System.Text.Json.Nodes.JsonNode.Parse(json)!;
+            RemovePropertyEverywhere(root, "markAsRefund");
+            json = root.ToJsonString();
+            json.Should().NotContainEquivalentOf("markAsRefund");
+        }
+
+        // Act
+        var import = await service.ImportAsync(targetUser, ToStream(json));
+
+        // Assert
+        import.IsSuccess.Should().BeTrue(import.ErrorMessage);
+        await using var verifyCtx = await _fixture.Factory.CreateDbContextAsync();
+        var rule = await verifyCtx.CategoryRules.AsNoTracking().SingleAsync(r => r.UserId == targetUser);
+        rule.MarkAsRefund.Should().Be(!removePropertyFromFile);
+    }
+
+    private static void RemovePropertyEverywhere(System.Text.Json.Nodes.JsonNode? node, string propertyName)
+    {
+        switch (node)
+        {
+            case System.Text.Json.Nodes.JsonObject obj:
+                foreach (var key in obj.Select(p => p.Key).Where(k => string.Equals(k, propertyName, StringComparison.OrdinalIgnoreCase)).ToList())
+                {
+                    obj.Remove(key);
+                }
+
+                foreach (var child in obj.Select(p => p.Value).ToList())
+                {
+                    RemovePropertyEverywhere(child, propertyName);
+                }
+
+                break;
+            case System.Text.Json.Nodes.JsonArray array:
+                foreach (var child in array)
+                {
+                    RemovePropertyEverywhere(child, propertyName);
+                }
+
+                break;
+        }
+    }
+
     [Fact]
     public async Task ImportAsync_IntoExistingData_MergesByNameAndSkipsDuplicateRules()
     {

@@ -1,9 +1,17 @@
 # Feature: Transaction Groups & Refund Rules (Refunds phase 2) - Architecture Plan
 
-Status: **Implemented, not yet built or tested** (2026-12-18). Services live in `Services/TransactionGroups/`. Run `dotnet build` and `dotnet test` on `Expenses.sln` before marking it done.
+Status: **Done** (2026-12-18). Services live in `Services/TransactionGroups/`. The Home "Paid with" any-member rule is built with `feature-dashboard-payment-method-filter.md`.
 
-Builds on `feature-refunds.md` (phase 1: `TransactionType.Refund` and `TransactionTypeExtensions.SpendAmount`). Phase 1 has not been built or tested yet; build and test phase 1 and this feature together.
+Tests added after the first test run (2026-12-18; full suite green, 415 tests):
+- [x] `DashboardServiceTests`: a group straddling the period boundary (Transaction groups view: existing May/June test; Items view: `..._ItemsView_GroupStraddlingPeriod_...`).
+- [x] `MarkAsRefund` applied during JSON import preview (`JsonImportServiceTests`), PayPal enrichment preview and apply (`PayPalEnrichmentServiceTests`) and Visa enrichment preview (`VisaEnrichmentServiceTests`).
+- [x] `CategoryTransferServiceTests`: `markAsRefund` round trip, and an older file without the property imports as `false`.
+- [x] `JsonImportServiceTests`: `"transactionGroup"` reuses (case-insensitive) or creates groups; Income imports without one.
+- [x] Re-importing duplicates leaves existing groups untouched (`CsvImportServiceTests` and `JsonImportServiceTests`).
+- [x] bUnit: "Paid with" any-member rule for group rows on Transactions (`TransactionGroupsViewTests`); Home view switch and boundary hint (`DashboardTests`).
+- [x] `DatabaseBackupServiceTests`: snapshot and restore with groups, a refund and a `MarkAsRefund` rule.
 
+Builds on `feature-refunds.md` (phase 1: `TransactionType.Refund` and `TransactionTypeExtensions.SpendAmount`).
 ## 1. User Story
 
 ### Description
@@ -98,16 +106,16 @@ Because the Transaction groups view moves whole groups to their group date, **pe
 
 ### Acceptance Criteria
 
-- [ ] Migration: `TransactionGroups` table (Id, UserId, Name ≤ 100, CategoryId?, SubcategoryId?, Notes?, CreatedAtUtc), `Transactions.TransactionGroupId` nullable FK `ON DELETE SET NULL` with an index, `CategoryRules.MarkAsRefund` bool default false. Group name unique per user (case-insensitive).
-- [ ] `ITransactionGroupService` (Result pattern, `IDbContextFactory`): create, rename, set category, add/remove members, dissolve, list with computed net/date/effective category. All of it is scoped to the user; adding another user's transaction fails.
-- [ ] Income → Refund conversion when added to a group, only after confirmation in the UI (service takes an explicit flag).
-- [ ] `DashboardService` takes a view mode (`Groups` / `Items`) and applies the table above; the totals for both views come from the same `SpendAmount` helper.
-- [ ] Home: "Transaction groups | Items" switch (default Transaction groups), boundary hint, group entries in merchants/largest/recent, drill-down links that keep working in both views.
-- [ ] Transactions: switch, collapsible group rows (full net; when filtered, matching members listed under the group row, each with its own amount), group badge in Items view, "Add to transaction group" bulk action, "Transaction group" select in inline edit and Add modal, `transactionGroupId` query parameter.
-- [ ] Transaction groups page with rename / category override / dissolve.
-- [ ] "Paid with" filter uses the any-member-matches rule for groups.
-- [ ] Rule action `MarkAsRefund` as described, in all rule entry points and in the category/rule JSON transfer.
-- [ ] CSV/JSON import and CSV export handle groups; old files without a group column still import unchanged.
+- [x] Migration: `TransactionGroups` table (Id, UserId, Name ≤ 100, CategoryId?, SubcategoryId?, Notes?, CreatedAtUtc), `Transactions.TransactionGroupId` nullable FK `ON DELETE SET NULL` with an index, `CategoryRules.MarkAsRefund` bool default false. Group name unique per user (case-insensitive).
+- [x] `ITransactionGroupService` (Result pattern, `IDbContextFactory`): create, rename, set category, add/remove members, dissolve, list with computed net/date/effective category. All of it is scoped to the user; adding another user's transaction fails.
+- [x] Income → Refund conversion when added to a group, only after confirmation in the UI (service takes an explicit flag).
+- [x] `DashboardService` takes a view mode (`Groups` / `Items`) and applies the table above; the totals for both views come from the same `SpendAmount` helper.
+- [x] Home: "Transaction groups | Items" switch (default Transaction groups), boundary hint, group entries in merchants/largest/recent, drill-down links that keep working in both views.
+- [x] Transactions: switch, collapsible group rows (full net; when filtered, matching members listed under the group row, each with its own amount), group badge in Items view, "Add to transaction group" bulk action, "Transaction group" select in inline edit and Add modal, `transactionGroupId` query parameter.
+- [x] Transaction groups page with rename / category override / dissolve.
+- [x] "Paid with" filter uses the any-member-matches rule for groups.
+- [x] Rule action `MarkAsRefund` as described, in all rule entry points and in the category/rule JSON transfer.
+- [x] CSV/JSON import and CSV export handle groups; old files without a group column still import unchanged.
 
 ### Non-Functional Requirements
 
