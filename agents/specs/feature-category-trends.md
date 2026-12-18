@@ -6,7 +6,7 @@ Decisions taken with the user:
 1. "Normal spending" for a category = the **median of its previous 6 completed months**. Same month last year is shown next to it for seasonal costs.
 2. Findings live on a new **Insights page** (tabs: Trends, Outliers, Recurring payments). This spec creates the page and the Trends tab; `feature-outliers.md` and `feature-recurring-payments.md` add their tabs. Home gets a short summary card in `feature-outliers.md`.
 
-Depends on: `feature-fixed-variable-costs.md` (fixed/variable subtotal rows). Can be built without it if needed: then leave the subtotal rows out and add them when #2 lands.
+Depends on: `feature-fixed-variable-costs.md` (essential/discretionary subtotal rows, via `SpendingNecessityResolver`). Can be built without it if needed: then leave the subtotal rows out and add them when #2 lands.
 
 ## 1. User Story
 
@@ -30,14 +30,14 @@ As a user, I want to see each category's spending month by month and compared wi
 | Selected month | Defaults to the **last completed month**. The current month can be selected and is marked "in progress" (no pro-rating in the table). |
 | Baseline | Median of the 6 completed months before the selected month. Needs at least 3 of those months with any data for that category; otherwise "-". |
 | Comparisons per category | selected month; baseline; difference € and % vs baseline; same month last year; year-to-date vs same period last year; last 12 months vs the 12 before. |
-| Table | Category × month for the last 12 months (6/12/24 selectable), totals row, fixed and variable subtotal rows. Cells shaded against the category's own baseline: below = green tint, within ±15% = neutral, above = red tint, stronger with the size of the difference. |
+| Table | Category × month for the last 12 months (6/12/24 selectable), totals row, essential and discretionary subtotal rows. Cells shaded against the category's own baseline: below = green tint, within ±15% = neutral, above = red tint, stronger with the size of the difference. |
 | Sorting | Default: largest increase vs baseline (€) first. Also by total of the selected month, or by name. |
 | Drill-down | A cell links to Transactions filtered on that category (or subcategory) and month. |
 
 ### Acceptance Criteria
 
 - [ ] Shared monthly aggregation extracted from `DashboardService` into `Services/Insights/MonthlySpendingCalculator.cs` (or similar): input = transactions + view mode, output = net spend per (month, category, subcategory) with surplus. `DashboardService` and this feature use the same code, so numbers match the dashboard for the same month.
-- [ ] `IInsightsService.GetCategoryTrendsAsync(userId, selectedMonth, monthCount, viewMode)` returns rows (category, subcategories, per-month amounts, baseline, deltas, same month last year, YTD vs last YTD, 12 vs previous 12) and the totals / fixed / variable rows. One query for the needed date range (selected month back 24 months, to have last year's data) plus the group-member query from the groups logic.
+- [ ] `IInsightsService.GetCategoryTrendsAsync(userId, selectedMonth, monthCount, viewMode)` returns rows (category, subcategories, per-month amounts, baseline, deltas, same month last year, YTD vs last YTD, 12 vs previous 12) and the totals / essential / discretionary rows. One query for the needed date range (selected month back 24 months, to have last year's data) plus the group-member query from the groups logic.
 - [ ] `Components/Pages/Insights.razor` at `/insights` with tabs (Trends active; Outliers and Recurring payments tabs added by their specs), nav item "Insights" in `NavMenu.razor`.
 - [ ] Trends tab: month selector, period length (6/12/24), view switch (`TransactionGroupViewSwitch`), sort select, the table with shading, expandable subcategories, an "in progress" marker on the current month, "-" when there's no baseline.
 - [ ] Drill-down URLs to `Transactions` use the existing query parameters (`categoryId`, `startDate`, `endDate`; subcategory: check `Transactions.razor` `ApplyQueryParameters` and add a `subcategoryId` parameter if missing).

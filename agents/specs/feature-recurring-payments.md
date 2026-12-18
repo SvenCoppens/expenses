@@ -5,7 +5,9 @@ Status: **Planned** (spec agreed 2026-12-18, not started)
 Decisions taken with the user:
 1. Results live in the **"Recurring payments" tab of the Insights page**; price increases also appear as signals (`feature-outliers.md`).
 
-Depends on: `feature-outliers.md` (`MerchantKey`), `feature-category-trends.md` (Insights page). Uses `feature-fixed-variable-costs.md` for the fixed/variable split when available.
+Depends on: `feature-outliers.md` (`MerchantKey`), `feature-category-trends.md` (Insights page). Uses `feature-fixed-variable-costs.md` (essential vs. discretionary, via `SpendingNecessityResolver`) for the yearly-cost split when available.
+
+Fixed vs. variable is **not** a category setting (decided 2026-12-18): this feature is where it comes from. A detected recurring payment with a stable amount is a fixed cost; the list of active recurring payments is the fixed-cost view. It is not shown as a separate "fixed €X / variable €Y" split anywhere, to avoid a second parallel split next to essential/discretionary.
 
 ## 1. User Story
 
@@ -39,7 +41,8 @@ As a user, I want to see every payment that repeats (subscriptions, insurance, m
 
 ### The tab
 
-- Summary: total yearly cost of active recurring payments, split fixed/variable, and count.
+- Summary: total yearly cost of active recurring payments, split essential/discretionary (by the payment's category), and count.
+- "Easy savings" line (optional in v1): yearly cost of active **discretionary** recurring payments, expandable to the payments themselves; one cancellation saves that amount every period.
 - Table: name, category, cadence, typical amount, yearly cost, last payment, next expected, status, price change (badge with old → new and the yearly impact), actions.
 - Sorting by yearly cost (default), name, next expected date. Filters: active / possibly stopped / ignored.
 - A row links to Transactions searched on that merchant over the last 18 months.
@@ -69,10 +72,10 @@ As a user, I want to see every payment that repeats (subscriptions, insurance, m
 ## 3. Tests
 
 - `RecurringPaymentDetectorTests`: monthly/quarterly/yearly detected; 2 payments only for yearly; one skipped month tolerated, two not; irregular amounts rejected; price increase detected and also tolerated for detection; possibly stopped after 1.5 intervals; `PAYPAL` excluded; refunds ignored; next expected date.
-- `InsightsServiceTests`: preferences are per user; ignored hidden by default; display name used; yearly totals and fixed/variable split.
+- `InsightsServiceTests`: preferences are per user; ignored hidden by default; display name used; yearly totals and essential/discretionary split; "easy savings" sums only discretionary active payments.
 - bUnit: tab renders rows, price-change badge, ignore/confirm calls the service.
 
 ## 4. Open Questions
 
-1. Should a confirmed subscription automatically count as fixed, regardless of its category? Recommended: no, keep fixed/variable on categories; show a hint if a confirmed subscription sits in a variable category.
+1. ~~Should a confirmed subscription automatically count as fixed?~~ Settled: fixed vs. variable is no category setting; recurring detection itself is the fixed-cost view. Essential vs. discretionary always comes from the payment's category.
 2. Weekly cadence (e.g. a weekly meal box)? Not in v1.
