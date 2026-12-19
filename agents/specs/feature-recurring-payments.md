@@ -1,10 +1,15 @@
 # Feature: Recurring Payments & Subscriptions - Architecture Plan
 
-Status: **Planned** (spec agreed 2026-12-18, not started)
+Status: **Done** (spec agreed 2026-12-18, built 2026-12-19)
 
 Decisions taken with the user:
 1. Results live in the **"Recurring payments" tab of the Insights page**; price increases also appear as signals (`feature-outliers.md`).
-2. (2026-12-19) Moved here from `feature-outliers.md`, which became category-only: recognising one payee across transactions, the "new merchant" signal and the "price increase" signal. **To decide when this spec is picked up:** recognise a payee by a text-based `MerchantKey` (fragile when bank descriptions change) or by the category rule that matched the transaction (stays correct as long as the rules are kept up to date; needs payee-specific rules, see "Multi-pattern category rules" in `NEXT_STEPS.md`). "MerchantKey" below stands for whichever is chosen.
+2. (2026-12-19) Moved here from `feature-outliers.md`, which became category-only: recognising one payee across transactions, the "new merchant" signal and the "price increase" signal.
+3. (2026-12-19) **A payee is the category rule that matches the transaction** (not a text-based `MerchantKey`). Every expense is run through the user's enabled rules (`CategoryRuleEvaluator`, first match by priority, as on import); the matched rule is the payee and its name is the display name. Consequences:
+   - Expenses that no rule matches are never detected as recurring nor as a new merchant. A broad rule ("Restaurants" with many patterns) groups many payees; such a group rarely passes the cadence and amount checks. Payee-specific rules (one rule per merchant, several conditions for its text variants) give the best results.
+   - Preferences are stored per rule (`CategoryRuleId`, deleted with the rule), so the display name is the rule's name: there is no separate `DisplayName` (rename the rule instead).
+   - Recipient conditions never match here, as in "Apply to existing": the recipient is not stored on transactions.
+   - Wherever the text below says "MerchantKey", read "the matched rule".
 
 Moved from the outliers spec (signals on the Outliers tab and the Home card):
 - **New merchant:** a payee not seen in the previous 12 months, expense ≥ €20. Unenriched PayPal debits excluded.
@@ -41,9 +46,9 @@ As a user, I want to see every payment that repeats (subscriptions, insurance, m
 
 ### User actions (persisted)
 
-- **Confirm** ("yes, this is a subscription") and **Ignore** ("not recurring", e.g. the weekly bakery) per merchant key; ignored ones are hidden behind a "show ignored" toggle.
-- Optional **display name** ("Netflix" instead of `NETFLIX.COM AMSTERDAM`).
-- New table `RecurringPaymentPreferences` (Id, UserId, MerchantKey ≤ 200, Status Confirmed/Ignored/null, DisplayName? ≤ 100, CreatedAtUtc), unique (UserId, MerchantKey).
+- **Confirm** ("yes, this is a subscription") and **Ignore** ("not recurring", e.g. the weekly bakery) per rule; ignored ones are hidden behind a "show ignored" toggle and left out of the totals and price-increase signals. "Undo" removes the preference.
+- The display name is the rule's name (decision 3).
+- New table `RecurringPaymentPreferences` (Id, UserId, CategoryRuleId → `CategoryRules` cascade, Status Confirmed/Ignored, CreatedAtUtc), unique (UserId, CategoryRuleId). No row = no preference.
 
 ### The tab
 
@@ -55,11 +60,13 @@ As a user, I want to see every payment that repeats (subscriptions, insurance, m
 
 ### Acceptance Criteria
 
-- [ ] `RecurringPaymentDetector` (pure, in `Services/Insights/`) implementing the rules above, fully unit-tested without a database.
-- [ ] `IInsightsService.GetRecurringPaymentsAsync(userId)` and `SetRecurringPaymentPreferenceAsync(userId, merchantKey, status, displayName)` (Result pattern, user-scoped).
-- [ ] Migration for `RecurringPaymentPreferences`; SQLite snapshot restore keeps working (`DatabaseBackupService` only requires the core tables).
-- [ ] Insights page "Recurring payments" tab as described.
-- [ ] `PriceIncrease` signals feed the Outliers tab and Home card.
+- [x] `RecurringPaymentDetector` (pure, in `Services/Insights/`) implementing the rules above, fully unit-tested without a database. Payees come from `RulePayees` (rule matching, unenriched PayPal left out).
+- [x] `IInsightsService.GetRecurringPaymentsAsync(userId)` and `SetRecurringPaymentStatusAsync(userId, ruleId, status)` (Result pattern, user-scoped; `RULE_NOT_FOUND` for another user's or a deleted rule; null status removes the verdict).
+- [x] Migration `AddRecurringPaymentPreferences`; SQLite snapshot restore keeps working (`DatabaseBackupService` only requires the core tables).
+- [x] Insights page "Recurring payments" tab as described (`?tab=recurring`); a row expands to its payments instead of linking to a text search.
+- [x] `PriceIncrease` and `NewMerchant` signals feed the Outliers tab and Home card.
+
+Implementation notes: the amount check accepts all amounts within ±20% of their median, or two runs (before and after one price change) that each are. After a price change on the latest payment, the typical amount is that latest amount (not the median of the last 3), so the yearly cost uses the new price.
 
 ### Non-Functional Requirements
 

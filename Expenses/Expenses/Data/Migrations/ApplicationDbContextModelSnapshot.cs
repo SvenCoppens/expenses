@@ -15,7 +15,7 @@ namespace Expenses.Migrations
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
-            modelBuilder.HasAnnotation("ProductVersion", "10.0.9");
+            modelBuilder.HasAnnotation("ProductVersion", "10.0.16");
 
             modelBuilder.Entity("Expenses.Data.ApplicationUser", b =>
                 {
@@ -182,6 +182,36 @@ namespace Expenses.Migrations
                     b.HasIndex("UserId", "Priority");
 
                     b.ToTable("CategoryRules", (string)null);
+                });
+
+            modelBuilder.Entity("Expenses.Models.Entities.RecurringPaymentPreference", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("CategoryRuleId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CategoryRuleId");
+
+                    b.HasIndex("UserId", "CategoryRuleId")
+                        .IsUnique();
+
+                    b.ToTable("RecurringPaymentPreferences", (string)null);
                 });
 
             modelBuilder.Entity("Expenses.Models.Entities.Transaction", b =>
@@ -463,6 +493,17 @@ namespace Expenses.Migrations
                     b.Navigation("Subcategory");
                 });
 
+            modelBuilder.Entity("Expenses.Models.Entities.RecurringPaymentPreference", b =>
+                {
+                    b.HasOne("Expenses.Models.Entities.CategoryRule", "CategoryRule")
+                        .WithMany()
+                        .HasForeignKey("CategoryRuleId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("CategoryRule");
+                });
+
             modelBuilder.Entity("Expenses.Models.Entities.Transaction", b =>
                 {
                     b.HasOne("Expenses.Models.Entities.Category", "Category")
@@ -559,7 +600,7 @@ namespace Expenses.Migrations
 
                             b1.Property<string>("Name");
 
-                            b1.Property<byte[]>("PublicKey")
+                            b1.Property<string>("PublicKey")
                                 .IsRequired();
 
                             b1.Property<uint>("SignCount");

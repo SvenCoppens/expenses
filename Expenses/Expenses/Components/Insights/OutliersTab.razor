@@ -47,7 +47,7 @@ else if (_signals is not null)
     if (_signals.MonthInProgress)
     {
         <div class="alert alert-info py-2 small" data-testid="outliers-in-progress">
-            @monthLabel is still in progress: it is evaluated so far, so only spikes and unusual purchases can show up.
+            @monthLabel is still in progress: it is evaluated so far, so categories below normal don't show up yet.
         </div>
     }
 
@@ -102,6 +102,70 @@ else if (_signals is not null)
                 </div>
             }
 
+            @if (_signals.PriceIncreases.Count > 0)
+            {
+                <div class="col-12 col-xl-6">
+                    <div class="card shadow-sm h-100" data-testid="outliers-price-increases">
+                        <div class="card-header bg-white py-3">
+                            <h5 class="mb-0">Price increases</h5>
+                            <small class="text-muted">Recurring payments that cost more than last time</small>
+                        </div>
+                        <ul class="list-group list-group-flush">
+                            @foreach (var increase in _signals.PriceIncreases)
+                            {
+                                <li class="list-group-item d-flex justify-content-between align-items-center gap-2"
+                                    data-testid="outlier-price-increase-@increase.RuleId">
+                                    <div class="text-truncate">
+                                        <a href="@RecurringTabUrl" class="fw-medium text-decoration-none text-truncate d-block">
+                                            <span class="outliers-dot" style="background-color: @increase.ColorCode;"></span>
+                                            @increase.Name
+                                        </a>
+                                        <div class="small text-muted">
+                                            @increase.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) · @CadenceLabel(increase.Cadence)
+                                        </div>
+                                    </div>
+                                    <div class="text-end text-nowrap">
+                                        <div class="fw-semibold">
+                                            @FormatAmount(increase.PreviousAmount, decimals: true) &rarr; @FormatAmount(increase.LatestAmount, decimals: true)
+                                        </div>
+                                        <div class="small text-danger">@FormatDelta(increase.YearlyImpact)/year</div>
+                                    </div>
+                                </li>
+                            }
+                        </ul>
+                    </div>
+                </div>
+            }
+
+            @if (_signals.NewMerchants.Count > 0)
+            {
+                <div class="col-12 col-xl-6">
+                    <div class="card shadow-sm h-100" data-testid="outliers-new-merchants">
+                        <div class="card-header bg-white py-3">
+                            <h5 class="mb-0">New payees</h5>
+                            <small class="text-muted">Paid this month, not in the @InsightThresholds.NewMerchantLookbackMonths months before</small>
+                        </div>
+                        <ul class="list-group list-group-flush">
+                            @foreach (var merchant in _signals.NewMerchants)
+                            {
+                                <li class="list-group-item d-flex justify-content-between align-items-center gap-2"
+                                    data-testid="outlier-new-merchant-@merchant.RuleId">
+                                    <div class="text-truncate">
+                                        <a href="@NewMerchantUrl(merchant)" class="fw-medium text-decoration-none text-truncate d-block">@merchant.Name</a>
+                                        <div class="small text-muted text-truncate">
+                                            @merchant.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+                                            · <span class="outliers-dot" style="background-color: @merchant.ColorCode;"></span>
+                                            @merchant.CategoryDisplayName · @merchant.Description
+                                        </div>
+                                    </div>
+                                    <div class="fw-semibold text-nowrap">@FormatAmount(merchant.Amount, decimals: true)</div>
+                                </li>
+                            }
+                        </ul>
+                    </div>
+                </div>
+            }
+
             @if (_signals.Drops.Count > 0)
             {
                 <div class="col-12 col-xl-6">
@@ -118,6 +182,10 @@ else if (_signals is not null)
         A purchase is unusual from @FormatAmount(InsightThresholds.MinUnusualAmount) on, when it is more than
         @(InsightThresholds.UnusualPercentileMultiplier.ToString("0.#", CultureInfo.InvariantCulture)) × what 90% of the
         (sub)category's expenses of the last @InsightThresholds.UnusualHistoryMonths months stayed under.
+        Payees are recognised by the category rule that matches their payments: price increases come from the
+        Recurring payments tab (at least @Percent(InsightThresholds.MinPriceChangeRatio) and
+        @FormatAmount(InsightThresholds.MinPriceChangeAmount) more), new payees need an expense of at least
+        @FormatAmount(InsightThresholds.MinNewMerchantAmount) and @InsightThresholds.NewMerchantLookbackMonths months of history.
     </p>
 }
 
@@ -254,6 +322,25 @@ else if (_signals is not null)
         var day = tx.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         return $"transactions?startDate={day}&endDate={day}&{categoryFilter}&type={TransactionType.Expense}";
     }
+
+    internal const string RecurringTabUrl = "insights?tab=recurring";
+
+    /// <summary>The new payee's first expense, on its day in its (sub)category.</summary>
+    internal static string NewMerchantUrl(NewMerchantSignalDto merchant)
+    {
+        var categoryFilter = merchant.CategoryId is null
+            ? "uncategorized=true"
+            : $"categoryId={(merchant.SubcategoryId ?? merchant.CategoryId):D}";
+        var day = merchant.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        return $"transactions?startDate={day}&endDate={day}&{categoryFilter}&type={TransactionType.Expense}";
+    }
+
+    internal static string CadenceLabel(RecurringCadence cadence) => cadence switch
+    {
+        RecurringCadence.Monthly => "monthly",
+        RecurringCadence.Quarterly => "quarterly",
+        _ => "yearly"
+    };
 
     private static string MonthLabel(DateOnly month) => month.ToString("MMMM yyyy", CultureInfo.InvariantCulture);
 

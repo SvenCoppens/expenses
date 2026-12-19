@@ -32,4 +32,30 @@ public static class InsightThresholds
 
     /// <summary>The Home "This month" card shows this many signals.</summary>
     public const int HomeTopCount = 3;
+
+    // Recurring payments (RecurringPaymentDetector)
+
+    /// <summary>Recurring payments are searched in this many months up to the evaluated day.</summary>
+    public const int RecurringHistoryMonths = 18;
+
+    /// <summary>At most this many intervals between payments may fall outside the cadence (a skipped or doubled month).</summary>
+    public const int MaxOffCadenceIntervals = 1;
+
+    /// <summary>Payments count as "the same amount" within ±20% of their median.</summary>
+    public const decimal RecurringAmountTolerance = 0.2m;
+
+    /// <summary>A payment is possibly stopped when nothing was paid for more than this many intervals.</summary>
+    public const decimal StoppedAfterIntervals = 1.5m;
+
+    /// <summary>A price change is at least this fraction of the previous amount...</summary>
+    public const decimal MinPriceChangeRatio = 0.05m;
+
+    /// <summary>...and at least this many euros.</summary>
+    public const decimal MinPriceChangeAmount = 1m;
+
+    /// <summary>A new merchant signal needs an expense of at least this amount...</summary>
+    public const decimal MinNewMerchantAmount = 20m;
+
+    /// <summary>...from a payee not paid in this many months before the evaluated month.</summary>
+    public const int NewMerchantLookbackMonths = 12;
 }

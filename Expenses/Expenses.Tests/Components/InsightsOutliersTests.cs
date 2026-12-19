@@ -40,8 +40,11 @@ public sealed class InsightsOutliersTests : BunitTestContext
         DateOnly month,
         IReadOnlyList<CategorySignalDto>? spikes = null,
         IReadOnlyList<CategorySignalDto>? drops = null,
-        IReadOnlyList<UnusualTransactionSignalDto>? unusual = null) =>
-        new(month, December, month == December, DashboardViewMode.TransactionGroups, spikes ?? [], drops ?? [], unusual ?? []);
+        IReadOnlyList<UnusualTransactionSignalDto>? unusual = null,
+        IReadOnlyList<PriceIncreaseSignalDto>? priceIncreases = null,
+        IReadOnlyList<NewMerchantSignalDto>? newMerchants = null) =>
+        new(month, December, month == December, DashboardViewMode.TransactionGroups, spikes ?? [], drops ?? [], unusual ?? [],
+            priceIncreases ?? [], newMerchants ?? []);
 
     private static InsightSignalsDto FullNovember() => Signals(
         November,

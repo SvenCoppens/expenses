@@ -68,7 +68,7 @@ public abstract class BunitTestContext : TestContext
         // Home shows the "This month" signals card; default to nothing unusual so it stays hidden.
         MockInsightsService.GetSignalsAsync(Arg.Any<string>(), Arg.Any<DateOnly?>(), Arg.Any<DashboardViewMode>(), Arg.Any<CancellationToken>())
             .Returns(Result<InsightSignalsDto>.Success(new InsightSignalsDto(
-                new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 1), true, DashboardViewMode.TransactionGroups, [], [], [])));
+                new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 1), true, DashboardViewMode.TransactionGroups, [], [], [], [], [])));
 
         Services.AddSingleton(MockCategoryService);
         Services.AddSingleton(MockCategoryRuleService);

@@ -40,6 +40,19 @@
                             </a>
                             <span class="text-nowrap text-danger">unusual</span>
                             break;
+                        case PriceIncreaseSignalDto increase:
+                            <a href="@OutliersTab.RecurringTabUrl" class="text-decoration-none text-truncate">
+                                <span class="fw-semibold">@increase.Name</span>: @FormatCents(increase.PreviousAmount) &rarr; @FormatCents(increase.LatestAmount)
+                            </a>
+                            <span class="text-nowrap text-danger">@FormatDelta(increase.YearlyImpact)/year</span>
+                            break;
+                        case NewMerchantSignalDto merchant:
+                            <a href="@OutliersTab.NewMerchantUrl(merchant)" class="text-decoration-none text-truncate">
+                                <span class="fw-semibold">@FormatAmount(merchant.Amount)</span> - @merchant.Name
+                                <span class="text-muted">(@merchant.CategoryDisplayName)</span>
+                            </a>
+                            <span class="text-nowrap text-primary">new payee</span>
+                            break;
                     }
                 </li>
             }
@@ -101,6 +114,9 @@
 
     private static string FormatAmount(decimal amount) =>
         $"€{amount.ToString("N0", CultureInfo.InvariantCulture)}";
+
+    private static string FormatCents(decimal amount) =>
+        $"€{amount.ToString("N2", CultureInfo.InvariantCulture)}";
 
     private static string FormatDelta(decimal delta) =>
         delta >= 0m

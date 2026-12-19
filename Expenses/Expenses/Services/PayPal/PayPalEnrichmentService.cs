@@ -274,7 +274,7 @@ public class PayPalEnrichmentService(
 
     private static string BuildEnrichedDescription(string currentDescription, string merchantName)
     {
-        return ImportText.Description($"PayPal - {merchantName.Trim()}");
+        return ImportText.Description($"{PayPalText.EnrichedPrefix}{merchantName.Trim()}");
     }
 
     private static string? BuildEnrichedNotes(string currentDescription, string? currentNotes, ParsedPayPalActivity activity)

@@ -25,12 +25,14 @@ Expenses/Expenses/
 │   ├── PayPal/                     # PayPal activity parser and enrichment service
 │   ├── Visa/                       # Visa statement parser and enrichment service
 │   ├── Dashboard/                  # DashboardService
-│   ├── Insights/                   # InsightsService, SpendingEntryBuilder, MonthlySpendingCalculator, thresholds
+│   ├── Insights/                   # InsightsService (+ .Recurring.cs), SpendingEntryBuilder, MonthlySpendingCalculator,
+│   │                               #   RulePayees, RecurringPaymentDetector, thresholds
 │   ├── Backup/                     # DatabaseBackupService
 │   └── Import*.cs                  # Shared import helpers (Expenses.Services): ImportText,
 │                                   #   ImportCategoryResolver, ImportDuplicateDetector
 ├── Models/                         # Expenses.Models.*
-│   ├── Entities/                   # Transaction, Category, CategoryRule, RuleCondition, TransactionGroup
+│   ├── Entities/                   # Transaction, Category, CategoryRule, RuleCondition, TransactionGroup,
+│   │                               #   RecurringPaymentPreference
 │   ├── DTOs/                       # Immutable records, one *Dtos.cs file per feature
 │   ├── ViewModels/                 # Mutable form/filter models bound by components
 │   └── Enums/
@@ -84,6 +86,9 @@ Most "this change touches 20 files" pain came from the same logic copied into se
 | A group's net, date and effective category | `TransactionGroups/TransactionGroupCalculator` | Summing members in a page or service |
 | Deleting groups left without members | `TransactionGroups/TransactionGroupCleanup` | Ad-hoc cleanup after a delete or move |
 | What analytics count (groups vs items view) | `Insights/SpendingEntryBuilder` → `MonthlySpendingCalculator` | Separate dashboard/Insights aggregations |
+| Who was paid (the payee of an expense) | `Insights/RulePayees` (the matching rule) | Grouping on description text |
+| Does a payee's spending repeat? | `Insights/RecurringPaymentDetector` | Interval or amount checks elsewhere |
+| Is a description an unenriched PayPal debit? The enriched prefix | `PayPal/PayPalText` | Literal `"paypal"` / `"PayPal - "` checks |
 | Text column limits | `Data/Configurations/*Configuration` public consts | Repeating numbers in services or validation attributes |
 | Import/enrich dialog window, file reading, warnings, row checkboxes | `Components/Shared/ImportModalFrame`, `ImportWarnings`, `ImportFiles`, `ImportSelection` (in `ImportDialogs.cs`) | Copying modal markup or `OpenReadStream` code into a new dialog |
 | CSV/JSON-style preview table (date, type, description, category, amount, duplicate) | `Components/Shared/ImportPreviewTable` with `ImportPreviewRow` | A new table per import source |

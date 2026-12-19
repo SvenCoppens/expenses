@@ -71,7 +71,9 @@ A `CategoryRule` assigns a category (and optional subcategory) to matching trans
 - **`MarkAsRefund`**: a matching `Income` transaction becomes a `Refund`.
 - **When rules run**: on JSON import, PayPal and Visa enrichment, and on demand via "Apply to existing transactions" on the Rules page. CSV import does not run rules yet (planned in `agents/specs/feature-csv-import-category-rules.md`). There is no automatic "create a rule from this edit" prompt.
 
-`Recipient` is only filled during JSON import (the bank's counterparty) and PayPal enrichment (the merchant); it isn't stored on the transaction. So in Visa enrichment and "Apply to existing", `Recipient` conditions (include or exclude) never match.
+`Recipient` is only filled during JSON import (the bank's counterparty) and PayPal enrichment (the merchant); it isn't stored on the transaction. So in Visa enrichment, "Apply to existing" and payee recognition (below), `Recipient` conditions (include or exclude) never match.
+
+**Rules are also the payees.** Recurring payments and the new-merchant signal recognise who was paid by the rule that matches the expense (`Insights/RulePayees`, first enabled rule by priority). Expenses no rule matches have no payee; unenriched PayPal debits (mention PayPal, don't start with `PayPal - `, see `PayPal/PayPalText`) are left out. A user's verdict on a recurring payment (`RecurringPaymentPreference`: Confirmed / Ignored) belongs to the rule and is deleted with it.
 
 ---
 

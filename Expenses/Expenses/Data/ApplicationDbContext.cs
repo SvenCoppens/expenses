@@ -11,6 +11,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<Transaction> Transactions => Set<Transaction>();
     public DbSet<CategoryRule> CategoryRules => Set<CategoryRule>();
     public DbSet<TransactionGroup> TransactionGroups => Set<TransactionGroup>();
+    public DbSet<RecurringPaymentPreference> RecurringPaymentPreferences => Set<RecurringPaymentPreference>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {

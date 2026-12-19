@@ -29,4 +29,17 @@ public interface IInsightsService
         DateOnly? month = null,
         DashboardViewMode viewMode = DashboardViewMode.TransactionGroups,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Payments that repeat monthly, quarterly or yearly in the last 18 months, per payee (the category rule that
+    /// matches them), with their yearly cost, price change and the user's verdict. Ignored ones are included.
+    /// </summary>
+    Task<Result<RecurringPaymentsDto>> GetRecurringPaymentsAsync(string userId, CancellationToken cancellationToken = default);
+
+    /// <summary>Confirms or ignores the recurring payment of a rule; null removes the verdict.</summary>
+    Task<Result> SetRecurringPaymentStatusAsync(
+        string userId,
+        Guid ruleId,
+        RecurringPaymentStatus? status,
+        CancellationToken cancellationToken = default);
 }

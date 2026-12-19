@@ -1,0 +1,373 @@
+@implements IDisposable
+
+@using System.Globalization
+@using Expenses.Models.DTOs
+@using Expenses.Models.Enums
+@using Expenses.Services.Insights
+
+@inject IInsightsService Insights
+
+@* Insights "Recurring payments" tab: payees (category rules) paid on a regular cadence, with their yearly cost. *@
+@if (!string.IsNullOrEmpty(_errorMessage))
+{
+    <div class="alert alert-danger" role="alert" data-testid="recurring-error">@_errorMessage</div>
+}
+
+@if (_isLoading && _data is null)
+{
+    <div class="text-center py-5">
+        <div class="spinner-border text-primary" role="status">
+            <span class="visually-hidden">Loading recurring payments...</span>
+        </div>
+    </div>
+}
+else if (_data is not null)
+{
+    <div class="row g-3 mb-3">
+        <div class="col-12 col-md-4">
+            <div class="card shadow-sm h-100" data-testid="recurring-total">
+                <div class="card-body">
+                    <div class="small text-muted">Recurring payments per year</div>
+                    <div class="fs-4 fw-semibold">@FormatAmount(_data.YearlyCost)</div>
+                    <div class="small text-muted">@_data.Counted.Count active</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-md-4">
+            <div class="card shadow-sm h-100" data-testid="recurring-essential">
+                <div class="card-body">
+                    <div class="small text-muted">Essential</div>
+                    <div class="fs-4 fw-semibold">@FormatAmount(_data.EssentialYearlyCost)</div>
+                    <div class="small text-muted">per year</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-md-4">
+            <div class="card shadow-sm h-100 border-success" data-testid="recurring-discretionary">
+                <div class="card-body">
+                    <div class="small text-muted">Discretionary: easy savings</div>
+                    <div class="fs-4 fw-semibold text-success">@FormatAmount(_data.DiscretionaryYearlyCost)</div>
+                    <div class="small text-muted">per year; each cancellation saves its share every period</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    @if (_data.UnenrichedPayPalCount > 0)
+    {
+        <div class="alert alert-info py-2 small" data-testid="recurring-paypal-hint">
+            @_data.UnenrichedPayPalCount PayPal @(_data.UnenrichedPayPalCount == 1 ? "payment doesn't" : "payments don't")
+            say who was paid, so @(_data.UnenrichedPayPalCount == 1 ? "it was" : "they were") left out.
+            Run the PayPal enrichment on the Transactions page to include them.
+        </div>
+    }
+
+    <div class="card mb-3 p-3 bg-light shadow-sm">
+        <div class="row g-2 align-items-end">
+            <div class="col-6 col-md-3 col-xl-2">
+                <label class="form-label small" for="recurring-filter">Show</label>
+                <select id="recurring-filter" class="form-select form-select-sm" data-testid="recurring-filter"
+                        value="@_filter" @onchange="OnFilterChanged">
+                    <option value="@nameof(Filter.All)">All</option>
+                    <option value="@nameof(Filter.Active)">Active</option>
+                    <option value="@nameof(Filter.PossiblyStopped)">Possibly stopped</option>
+                    <option value="@nameof(Filter.Ignored)">Ignored</option>
+                </select>
+            </div>
+            <div class="col-6 col-md-3 col-xl-2">
+                <label class="form-label small" for="recurring-sort">Sort by</label>
+                <select id="recurring-sort" class="form-select form-select-sm" data-testid="recurring-sort"
+                        value="@_sort" @onchange="OnSortChanged">
+                    <option value="@nameof(Sort.YearlyCost)">Yearly cost</option>
+                    <option value="@nameof(Sort.Name)">Name</option>
+                    <option value="@nameof(Sort.NextExpected)">Next expected</option>
+                </select>
+            </div>
+        </div>
+    </div>
+
+    var rows = VisibleRows();
+    if (rows.Count == 0)
+    {
+        <div class="text-center text-muted py-5" data-testid="recurring-empty">
+            @(_data.Payments.Count == 0
+                ? "No recurring payments found. Payments are recognised by the category rule that matches them."
+                : "No recurring payments in this view.")
+        </div>
+    }
+    else
+    {
+        <div class="card shadow-sm">
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0" data-testid="recurring-table">
+                    <thead class="table-light small">
+                        <tr>
+                            <th>Payee</th>
+                            <th>Category</th>
+                            <th>Cadence</th>
+                            <th class="text-end">Amount</th>
+                            <th class="text-end">Per year</th>
+                            <th>Last paid</th>
+                            <th>Next expected</th>
+                            <th>Status</th>
+                            <th class="text-end">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var payment in rows)
+                        {
+                            var expanded = _expanded.Contains(payment.RuleId);
+                            <tr data-testid="recurring-row-@payment.RuleId" class="@(payment.Status == RecurringPaymentStatus.Ignored ? "text-muted" : "")">
+                                <td>
+                                    <button type="button" class="btn btn-link p-0 text-decoration-none fw-medium text-start"
+                                            aria-expanded="@(expanded ? "true" : "false")"
+                                            data-testid="recurring-toggle-@payment.RuleId"
+                                            @onclick="() => ToggleExpanded(payment.RuleId)">
+                                        @payment.Name
+                                    </button>
+                                    @if (payment.PriceChange is { } change)
+                                    {
+                                        <span class="badge ms-1 @(change.IsIncrease ? "text-bg-danger" : "text-bg-success")"
+                                              data-testid="recurring-price-change-@payment.RuleId"
+                                              title="Since @change.ChangedOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">
+                                            @FormatCents(change.PreviousAmount) &rarr; @FormatCents(change.LatestAmount)
+                                            (@FormatDelta(change.YearlyImpact)/year)
+                                        </span>
+                                    }
+                                </td>
+                                <td class="small text-nowrap">
+                                    <span class="recurring-dot" style="background-color: @payment.ColorCode;"></span>
+                                    @payment.CategoryDisplayName
+                                    <span class="text-muted">· @(payment.Necessity == SpendingNecessity.Essential ? "essential" : "discretionary")</span>
+                                </td>
+                                <td class="small">@OutliersTab.CadenceLabel(payment.Cadence)</td>
+                                <td class="text-end text-nowrap">@FormatCents(payment.TypicalAmount)</td>
+                                <td class="text-end text-nowrap fw-semibold">@FormatAmount(payment.YearlyCost)</td>
+                                <td class="small text-nowrap">@FormatDate(payment.LastPaymentDate)</td>
+                                <td class="small text-nowrap">@(payment.State == RecurringPaymentState.Active ? FormatDate(payment.NextExpectedDate) : "-")</td>
+                                <td class="small text-nowrap">
+                                    @if (payment.State == RecurringPaymentState.Active)
+                                    {
+                                        <span class="badge text-bg-light border">Active</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="badge text-bg-warning" title="Nothing paid for more than 1.5 intervals: cancelled, or a missed payment">Possibly stopped</span>
+                                    }
+                                    @if (payment.Status == RecurringPaymentStatus.Confirmed)
+                                    {
+                                        <span class="badge text-bg-primary ms-1">Confirmed</span>
+                                    }
+                                    else if (payment.Status == RecurringPaymentStatus.Ignored)
+                                    {
+                                        <span class="badge text-bg-secondary ms-1">Ignored</span>
+                                    }
+                                </td>
+                                <td class="text-end text-nowrap">
+                                    @if (payment.Status is null)
+                                    {
+                                        <button type="button" class="btn btn-sm btn-outline-primary" disabled="@_isSaving"
+                                                data-testid="recurring-confirm-@payment.RuleId"
+                                                @onclick="() => SetStatusAsync(payment, RecurringPaymentStatus.Confirmed)">
+                                            Confirm
+                                        </button>
+                                        <button type="button" class="btn btn-sm btn-outline-secondary ms-1" disabled="@_isSaving"
+                                                data-testid="recurring-ignore-@payment.RuleId"
+                                                @onclick="() => SetStatusAsync(payment, RecurringPaymentStatus.Ignored)">
+                                            Ignore
+                                        </button>
+                                    }
+                                    else
+                                    {
+                                        <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@_isSaving"
+                                                data-testid="recurring-undo-@payment.RuleId"
+                                                @onclick="() => SetStatusAsync(payment, null)">
+                                            Undo
+                                        </button>
+                                    }
+                                </td>
+                            </tr>
+                            @if (expanded)
+                            {
+                                <tr data-testid="recurring-items-@payment.RuleId">
+                                    <td colspan="9" class="bg-light">
+                                        <ul class="list-unstyled small mb-0">
+                                            @foreach (var item in payment.Items)
+                                            {
+                                                <li class="d-flex gap-3">
+                                                    <a href="@ItemUrl(item)" class="text-decoration-none text-nowrap">@FormatDate(item.Date)</a>
+                                                    <span class="text-nowrap">@FormatCents(item.Amount)</span>
+                                                    <span class="text-muted text-truncate">@item.Description</span>
+                                                </li>
+                                            }
+                                        </ul>
+                                    </td>
+                                </tr>
+                            }
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+
+    <p class="small text-muted mt-3 mb-0">
+        Searched from @FormatDate(_data.From) to @FormatDate(_data.AsOf). A payee is the category rule that matches its
+        expenses, so expenses without a matching rule are not included; one rule per merchant works best.
+        Recurring: at least 3 payments about a month (25-35 days) or a quarter (80-100 days) apart, or 2 payments a
+        year apart, with at most one gap off that rhythm and amounts within @Percent(InsightThresholds.RecurringAmountTolerance)
+        of each other (one price change allowed). Totals count active payments that are not ignored.
+    </p>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public string UserId { get; set; } = string.Empty;
+
+    private enum Filter { All, Active, PossiblyStopped, Ignored }
+
+    private enum Sort { YearlyCost, Name, NextExpected }
+
+    private RecurringPaymentsDto? _data;
+    private Filter _filter = Filter.All;
+    private Sort _sort = Sort.YearlyCost;
+    private readonly HashSet<Guid> _expanded = [];
+    private bool _isLoading = true;
+    private bool _isSaving;
+    private string? _errorMessage;
+    private CancellationTokenSource? _loadCts;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (string.IsNullOrEmpty(UserId))
+        {
+            _isLoading = false;
+            return;
+        }
+
+        _loadCts = new CancellationTokenSource();
+        var ct = _loadCts.Token;
+
+        try
+        {
+            var result = await Insights.GetRecurringPaymentsAsync(UserId, ct);
+            if (ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (result.IsSuccess && result.Value is { } data)
+            {
+                _data = data;
+            }
+            else
+            {
+                _errorMessage = result.ErrorMessage ?? "Failed to load the recurring payments.";
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The tab was closed.
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    /// <summary>"All" hides ignored payments; they only show under "Ignored".</summary>
+    private List<RecurringPaymentDto> VisibleRows()
+    {
+        var payments = _data!.Payments.Where(p => _filter switch
+        {
+            Filter.Active => p.State == RecurringPaymentState.Active && p.Status != RecurringPaymentStatus.Ignored,
+            Filter.PossiblyStopped => p.State == RecurringPaymentState.PossiblyStopped && p.Status != RecurringPaymentStatus.Ignored,
+            Filter.Ignored => p.Status == RecurringPaymentStatus.Ignored,
+            _ => p.Status != RecurringPaymentStatus.Ignored
+        });
+
+        return (_sort switch
+        {
+            Sort.Name => payments.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase),
+            Sort.NextExpected => payments.OrderBy(p => p.State).ThenBy(p => p.NextExpectedDate),
+            _ => payments.OrderByDescending(p => p.YearlyCost).ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+        }).ToList();
+    }
+
+    private void OnFilterChanged(ChangeEventArgs e)
+    {
+        if (Enum.TryParse<Filter>(e.Value?.ToString(), out var filter))
+        {
+            _filter = filter;
+        }
+    }
+
+    private void OnSortChanged(ChangeEventArgs e)
+    {
+        if (Enum.TryParse<Sort>(e.Value?.ToString(), out var sort))
+        {
+            _sort = sort;
+        }
+    }
+
+    private void ToggleExpanded(Guid ruleId)
+    {
+        if (!_expanded.Remove(ruleId))
+        {
+            _expanded.Add(ruleId);
+        }
+    }
+
+    private async Task SetStatusAsync(RecurringPaymentDto payment, RecurringPaymentStatus? status)
+    {
+        _isSaving = true;
+        _errorMessage = null;
+        try
+        {
+            var result = await Insights.SetRecurringPaymentStatusAsync(UserId, payment.RuleId, status);
+            if (result.IsSuccess && _data is not null)
+            {
+                _data = _data with
+                {
+                    Payments = _data.Payments.Select(p => p.RuleId == payment.RuleId ? p with { Status = status } : p).ToList()
+                };
+            }
+            else
+            {
+                _errorMessage = result.ErrorMessage ?? "Failed to save your choice.";
+            }
+        }
+        finally
+        {
+            _isSaving = false;
+        }
+    }
+
+    private static string ItemUrl(RecurringPaymentItemDto item)
+    {
+        var day = item.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        return $"transactions?startDate={day}&endDate={day}&type={TransactionType.Expense}";
+    }
+
+    private static string FormatDate(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    private static string FormatAmount(decimal amount) =>
+        $"€{amount.ToString("N0", CultureInfo.InvariantCulture)}";
+
+    private static string FormatCents(decimal amount) =>
+        $"€{amount.ToString("N2", CultureInfo.InvariantCulture)}";
+
+    private static string FormatDelta(decimal delta) =>
+        delta >= 0m
+            ? $"+€{delta.ToString("N0", CultureInfo.InvariantCulture)}"
+            : $"-€{Math.Abs(delta).ToString("N0", CultureInfo.InvariantCulture)}";
+
+    private static string Percent(decimal fraction) =>
+        $"±{(fraction * 100m).ToString("0", CultureInfo.InvariantCulture)}%";
+
+    public void Dispose()
+    {
+        _loadCts?.Cancel();
+        _loadCts?.Dispose();
+    }
+}

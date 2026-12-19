@@ -5,13 +5,14 @@ using Expenses.Models.DTOs;
 using Expenses.Models.Entities;
 using Expenses.Models.Enums;
 using Expenses.Services.Categories;
+using Expenses.Services.Rules;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using static Expenses.Services.Insights.MonthlySpendingCalculator;
 
 namespace Expenses.Services.Insights;
 
-public class InsightsService(
+public partial class InsightsService(
     IDbContextFactory<ApplicationDbContext> dbContextFactory,
     TimeProvider timeProvider,
     ILogger<InsightsService> logger) : IInsightsService
@@ -68,7 +69,7 @@ public class InsightsService(
 
         try
         {
-            var period = await LoadPeriodAsync(userId, selectedKey, viewMode, cancellationToken);
+            var period = await LoadPeriodAsync(userId, selectedKey, viewMode, loadPayees: false, cancellationToken);
 
             var window = new Window(
                 SelectedKey: selectedKey,
@@ -120,7 +121,7 @@ public class InsightsService(
 
         try
         {
-            var period = await LoadPeriodAsync(userId, selectedKey, viewMode, cancellationToken);
+            var period = await LoadPeriodAsync(userId, selectedKey, viewMode, loadPayees: true, cancellationToken);
 
             // Only the selected month's comparison with its baseline matters: a one-month table is enough.
             var window = new Window(selectedKey, currentKey, period.FirstDataKey, TableStartKey: selectedKey);
@@ -129,6 +130,8 @@ public class InsightsService(
 
             var categorySignals = FindCategorySignals(trends.Rows, allowDrops: !inProgress);
             var unusual = FindUnusualTransactions(period.Transactions, selectedKey);
+            var asOf = inProgress ? today : FirstDayOf(selectedKey + 1).AddDays(-1);
+            var payeeSignals = FindPayeeSignals(period, selectedKey, asOf);
 
             return Result<InsightSignalsDto>.Success(new InsightSignalsDto(
                 Month: FirstDayOf(selectedKey),
@@ -137,7 +140,9 @@ public class InsightsService(
                 ViewMode: viewMode,
                 Spikes: categorySignals.Where(s => s.Kind == InsightSignalKind.CategorySpike).OrderByDescending(s => s.Impact).ToList(),
                 Drops: categorySignals.Where(s => s.Kind == InsightSignalKind.CategoryDrop).OrderByDescending(s => s.Impact).ToList(),
-                UnusualTransactions: unusual));
+                UnusualTransactions: unusual,
+                PriceIncreases: payeeSignals.PriceIncreases,
+                NewMerchants: payeeSignals.NewMerchants));
         }
         catch (OperationCanceledException)
         {
@@ -155,13 +160,22 @@ public class InsightsService(
     /// <param name="Transactions">The real transactions of the loaded months (with their categories).</param>
     /// <param name="Entries">What spending analytics count, with the view mode applied.</param>
     /// <param name="FirstDataKey">Month key of the user's first transaction; int.MaxValue without any.</param>
-    private sealed record LoadedPeriod(List<Transaction> Transactions, IReadOnlyList<Transaction> Entries, int FirstDataKey);
+    /// <param name="Rules">The user's enabled rules (the payees); empty unless payees were asked for.</param>
+    /// <param name="IgnoredRuleIds">Rules whose recurring payment the user ignored; empty unless payees were asked for.</param>
+    private sealed record LoadedPeriod(
+        List<Transaction> Transactions,
+        IReadOnlyList<Transaction> Entries,
+        int FirstDataKey,
+        IReadOnlyList<CategoryRuleDto> Rules,
+        IReadOnlySet<Guid> IgnoredRuleIds);
 
     /// <summary>One load of the selected month and the 23 before it, shared by trends and signals.</summary>
+    /// <param name="loadPayees">Also load the rules and recurring-payment verdicts (for the payee signals).</param>
     private async Task<LoadedPeriod> LoadPeriodAsync(
         string userId,
         int selectedKey,
         DashboardViewMode viewMode,
+        bool loadPayees,
         CancellationToken cancellationToken)
     {
         var rangeStart = FirstDayOf(selectedKey - (LoadedMonths - 1));
@@ -187,7 +201,25 @@ public class InsightsService(
         var period = await SpendingEntryBuilder.BuildAsync(
             context, userId, inRange, rangeStart, rangeEnd, viewMode, loadCategories: true, cancellationToken);
 
-        return new LoadedPeriod(inRange, period.Entries, firstDate.HasValue ? MonthKey(firstDate.Value) : int.MaxValue);
+        IReadOnlyList<CategoryRuleDto> rules = [];
+        IReadOnlySet<Guid> ignored = new HashSet<Guid>();
+        if (loadPayees)
+        {
+            rules = await CategoryRuleQueries.LoadEnabledAsync(context, userId, cancellationToken);
+            ignored = (await context.RecurringPaymentPreferences
+                    .AsNoTracking()
+                    .Where(p => p.UserId == userId && p.Status == RecurringPaymentStatus.Ignored)
+                    .Select(p => p.CategoryRuleId)
+                    .ToListAsync(cancellationToken))
+                .ToHashSet();
+        }
+
+        return new LoadedPeriod(
+            inRange,
+            period.Entries,
+            firstDate.HasValue ? MonthKey(firstDate.Value) : int.MaxValue,
+            rules,
+            ignored);
     }
 
     /// <summary>
