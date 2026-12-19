@@ -359,7 +359,6 @@ public sealed class CategoriesPageTests : BunitTestContext
         createRequest.DisplayOrder.Should().Be(5);
 
         updateRequest.Name.Should().Be("Shopping");
-        updateRequest.ParentCategoryId.Should().Be(parentId);
         updateRequest.ColorCode.Should().Be("#EC4899");
         updateRequest.Icon.Should().Be("bi-bag");
         updateRequest.DisplayOrder.Should().Be(5);
@@ -549,7 +548,7 @@ public sealed class CategoriesPageTests : BunitTestContext
         await MockCategoryService.Received(1).UpdateCategoryAsync(
             DefaultUserId,
             hobbies.Id,
-            Arg.Is<UpdateCategoryRequest>(r => r.Necessity == SpendingNecessity.Essential && r.Name == "Hobbies" && r.ParentCategoryId == null),
+            Arg.Is<UpdateCategoryRequest>(r => r.Necessity == SpendingNecessity.Essential && r.Name == "Hobbies"),
             Arg.Any<CancellationToken>());
         await MockCategoryService.Received(2).GetCategoriesAsync(DefaultUserId, Arg.Any<CancellationToken>());
     }

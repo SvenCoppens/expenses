@@ -1,0 +1,24 @@
+@* The parser's warnings in an import or enrich preview: the first few, then a count. *@
+@if (Warnings.Count > 0)
+{
+    <div class="alert alert-warning py-2 small">
+        <strong>@Warnings.Count @Label:</strong>
+        <ul class="mb-0 mt-1">
+            @foreach (var warning in Warnings.Take(MaxShown))
+            {
+                <li>@warning</li>
+            }
+            @if (Warnings.Count > MaxShown)
+            {
+                <li>...and @(Warnings.Count - MaxShown) more.</li>
+            }
+        </ul>
+    </div>
+}
+
+@code {
+    private const int MaxShown = 5;
+
+    [Parameter] public IReadOnlyList<string> Warnings { get; set; } = [];
+    [Parameter] public string Label { get; set; } = "warning(s)";
+}

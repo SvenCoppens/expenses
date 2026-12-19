@@ -48,12 +48,13 @@ public sealed record DeleteCategoryResult(
     int RulesDeleted
 );
 
+// Edits a category in place; moving it to another parent is MoveSubcategoryAsync / MoveMainCategoryUnderAsync,
+// which also carry its transactions and rules along.
 // Necessity is required on purpose: leaving it out must not silently reset a subcategory to "inherit".
-// Null on a category that is (or becomes) a main category keeps its current effective value.
+// Null on a main category keeps its current value.
 public sealed record UpdateCategoryRequest(
     string Name,
     SpendingNecessity? Necessity,
-    Guid? ParentCategoryId = null,
     string? ColorCode = null,
     string? Icon = null,
     int DisplayOrder = 0

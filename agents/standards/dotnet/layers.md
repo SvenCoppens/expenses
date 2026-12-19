@@ -72,6 +72,7 @@ Most "this change touches 20 files" pain came from the same logic copied into se
 | Concern | Owner | Use it instead of |
 |---|---|---|
 | Is a category/subcategory pair valid for a user? | `Categories/CategoryAssignmentValidator.ValidateAsync` | Your own `Categories.Any/FirstOrDefault` checks. Error codes: `INVALID_CATEGORY_HIERARCHY`, `CATEGORY_NOT_FOUND`, `NOT_A_MAIN_CATEGORY`, `INVALID_SUBCATEGORY` |
+| A category's name, colour and icon (trim, required, length, hex) | `Categories/CategoryFields.Normalize` | Per-service regexes and length checks. Moving a category is `MoveSubcategoryAsync` / `MoveMainCategoryUnderAsync`, never Update |
 | Essential vs discretionary | `Categories/SpendingNecessityResolver` | Reading `Necessity` directly |
 | A category's display colour | `Categories/CategoryColorResolver` | Hard-coded fallbacks |
 | Loading rules as DTOs (with category names, in priority order) | `Rules/CategoryRuleQueries` (`ForUserInOrder`, `SelectDtos`, `LoadEnabledAsync`, `ToDto`) | A new `Select(r => new CategoryRuleDto(...))` |
@@ -84,5 +85,7 @@ Most "this change touches 20 files" pain came from the same logic copied into se
 | Deleting groups left without members | `TransactionGroups/TransactionGroupCleanup` | Ad-hoc cleanup after a delete or move |
 | What analytics count (groups vs items view) | `Insights/SpendingEntryBuilder` → `MonthlySpendingCalculator` | Separate dashboard/Insights aggregations |
 | Text column limits | `Data/Configurations/*Configuration` public consts | Repeating numbers in services or validation attributes |
+| Import/enrich dialog window, file reading, warnings, row checkboxes | `Components/Shared/ImportModalFrame`, `ImportWarnings`, `ImportFiles`, `ImportSelection` (in `ImportDialogs.cs`) | Copying modal markup or `OpenReadStream` code into a new dialog |
+| CSV/JSON-style preview table (date, type, description, category, amount, duplicate) | `Components/Shared/ImportPreviewTable` with `ImportPreviewRow` | A new table per import source |
 
 Helpers that take an `ApplicationDbContext` receive it from the calling service's own `await using var context = ...` and never create one themselves, so they run inside the caller's unit of work.

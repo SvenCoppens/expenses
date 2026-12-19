@@ -1,0 +1,128 @@
+@using System.Globalization
+@using Expenses.Models.Enums
+
+@* The preview of the CSV and JSON imports: new categories, warnings and the rows to pick from. *@
+@if (NewCategories.Count > 0)
+{
+    <div class="alert alert-info py-2 small">
+        <strong>New categories to auto-create:</strong>
+        @string.Join(", ", NewCategories)
+    </div>
+}
+
+<ImportWarnings Warnings="Warnings" Label="@WarningLabel" />
+
+@if (Rows.Count == 0)
+{
+    <div class="alert alert-warning">@EmptyMessage</div>
+}
+else
+{
+    <div class="table-responsive" style="max-height: 420px;">
+        <table class="table table-sm table-hover align-middle">
+            <thead class="table-light sticky-top">
+                <tr>
+                    <th style="width: 36px;">
+                        <input type="checkbox"
+                               class="form-check-input"
+                               checked="@(Selected.Count == Rows.Count)"
+                               @onchange="ToggleAllAsync" />
+                    </th>
+                    <th>Date</th>
+                    <th>Type</th>
+                    <th>Description</th>
+                    <th>Category</th>
+                    <th class="text-end">Amount</th>
+                    <th>Status</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var row in Rows)
+                {
+                    <tr @key="row.StagingId" class="@(row.IsDuplicate ? "table-warning" : string.Empty)">
+                        <td>
+                            <input type="checkbox"
+                                   class="form-check-input"
+                                   checked="@Selected.Contains(row.StagingId)"
+                                   @onchange="e => ToggleAsync(row.StagingId, e)" />
+                        </td>
+                        <td class="text-nowrap">@row.Date.ToString("yyyy-MM-dd")</td>
+                        <td><span class="badge @TypeBadgeClass(row.Type)">@row.Type</span></td>
+                        <td>@row.Description</td>
+                        <td>
+                            @if (!string.IsNullOrWhiteSpace(row.CategoryName))
+                            {
+                                <span>@row.CategoryName</span>
+                                @if (!string.IsNullOrWhiteSpace(row.SubcategoryName))
+                                {
+                                    <span class="text-muted"> / @row.SubcategoryName</span>
+                                }
+                                @if (_newCategories.Contains(row.CategoryName))
+                                {
+                                    <span class="badge bg-info text-dark ms-1">New</span>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(row.MatchedRuleName))
+                                {
+                                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-1" title="Matched rule: @row.MatchedRuleName">Rule: @row.MatchedRuleName</span>
+                                }
+                            }
+                            else
+                            {
+                                <span class="text-muted">-</span>
+                            }
+                        </td>
+                        <td class="text-end text-nowrap">€@row.Amount.ToString("N2", CultureInfo.InvariantCulture)</td>
+                        <td>
+                            @if (row.IsDuplicate)
+                            {
+                                <span class="badge bg-warning text-dark" title="@row.DuplicateReason">Duplicate</span>
+                            }
+                            else
+                            {
+                                <span class="badge bg-success-subtle text-success border border-success-subtle">Ready</span>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<ImportPreviewRow> Rows { get; set; } = [];
+
+    /// <summary>The selected staging ids; changed in place, then <see cref="OnSelectionChanged"/> is raised.</summary>
+    [Parameter, EditorRequired] public HashSet<Guid> Selected { get; set; } = [];
+
+    [Parameter] public EventCallback OnSelectionChanged { get; set; }
+    [Parameter] public IReadOnlyList<string> NewCategories { get; set; } = [];
+    [Parameter] public IReadOnlyList<string> Warnings { get; set; } = [];
+    [Parameter] public string WarningLabel { get; set; } = "row warning(s)";
+    [Parameter] public string EmptyMessage { get; set; } = "No valid transactions were found.";
+
+    private HashSet<string> _newCategories = [];
+
+    protected override void OnParametersSet() =>
+        _newCategories = new HashSet<string>(NewCategories, StringComparer.OrdinalIgnoreCase);
+
+    private Task ToggleAsync(Guid stagingId, ChangeEventArgs e)
+    {
+        Selected.Toggle(stagingId, e);
+        return OnSelectionChanged.InvokeAsync();
+    }
+
+    private Task ToggleAllAsync(ChangeEventArgs e)
+    {
+        Selected.ToggleAll(Rows.Select(r => r.StagingId), e);
+        return OnSelectionChanged.InvokeAsync();
+    }
+
+    private static string TypeBadgeClass(TransactionType type) => type switch
+    {
+        TransactionType.Income => "bg-success",
+        TransactionType.Transfer => "bg-info text-dark",
+        TransactionType.Refund => "bg-warning text-dark",
+        _ => "bg-danger"
+    };
+}

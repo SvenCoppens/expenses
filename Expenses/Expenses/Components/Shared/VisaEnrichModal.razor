@@ -1,6 +1,4 @@
 @using System.Globalization
-@using System.Text
-@using Microsoft.AspNetCore.Components.Forms
 @using Expenses.Models.DTOs
 @using Expenses.Models.Enums
 @using Expenses.Services.Visa
@@ -9,21 +7,9 @@
 
 @if (_isOpen)
 {
-    <div class="modal fade show d-block visa-enrich-modal" tabindex="-1" role="dialog" style="background-color: rgba(0,0,0,0.5);">
-        <div class="modal-dialog modal-xl modal-dialog-scrollable">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <h5 class="modal-title">Enrich Visa Statement</h5>
-                    <button type="button" class="btn-close" aria-label="Close" disabled="@_isBusy" @onclick="Hide"></button>
-                </div>
-                <div class="modal-body">
-                    @if (!string.IsNullOrEmpty(_errorMessage))
-                    {
-                        <div class="alert alert-danger" role="alert">
-                            @_errorMessage
-                        </div>
-                    }
-
+    <ImportModalFrame Title="Enrich Visa Statement" CssClass="visa-enrich-modal" IsBusy="_isBusy" ErrorMessage="@_errorMessage"
+                      BusyText="@(_preview is null ? "Parsing Visa statement and matching monthly payments..." : null)" OnClose="Hide">
+        <ChildContent>
                     @if (_preview is null)
                     {
                         <p class="text-muted small">
@@ -47,14 +33,6 @@
                                       @bind="_payload"
                                       @bind:event="oninput"></textarea>
                         </div>
-
-                        @if (_isBusy)
-                        {
-                            <div class="d-flex align-items-center gap-2 text-primary mt-3">
-                                <div class="spinner-border spinner-border-sm" role="status"></div>
-                                <span>Parsing Visa statement and matching monthly payments...</span>
-                            </div>
-                        }
                     }
                     else
                     {
@@ -63,9 +41,9 @@
                                 <span class="badge bg-secondary">@_preview.Months.Count month(s)</span>
                                 <span class="badge bg-primary">@_preview.TotalParsedTransactions item(s)</span>
                                 <span class="badge bg-success">@_selectedStagingIds.Count selected</span>
-                                @if (_duplicateCount > 0)
+                                @if (_preview.Rows.Count(r => r.IsDuplicate) is > 0 and var duplicateCount)
                                 {
-                                    <span class="badge bg-warning text-dark">@_duplicateCount suspected duplicate(s)</span>
+                                    <span class="badge bg-warning text-dark">@duplicateCount suspected duplicate(s)</span>
                                 }
                                 @if (_preview.SkippedUpcomingCount > 0)
                                 {
@@ -77,16 +55,7 @@
                             </button>
                         </div>
 
-                        @if (_preview.Warnings.Count > 0)
-                        {
-                            <div class="alert alert-warning py-2 small">
-                                <strong>Parser notices:</strong> @string.Join(" | ", _preview.Warnings.Take(5))
-                                @if (_preview.Warnings.Count > 5)
-                                {
-                                    <span> (+@(_preview.Warnings.Count - 5) more)</span>
-                                }
-                            </div>
-                        }
+                        <ImportWarnings Warnings="_preview.Warnings" Label="parser notice(s)" />
 
                         @if (_preview.Months.Count > 0)
                         {
@@ -185,7 +154,7 @@
                                                        aria-label="Select all Visa items"
                                                        checked="@AllSelected"
                                                        disabled="@_isBusy"
-                                                       @onchange="ToggleSelectAll" />
+                                                       @onchange="e => _selectedStagingIds.ToggleAll(_preview.Rows.Select(r => r.StagingId), e)" />
                                             </th>
                                             <th>Date</th>
                                             <th>Description</th>
@@ -204,7 +173,7 @@
                                                            class="form-check-input"
                                                            checked="@isSelected"
                                                            disabled="@_isBusy"
-                                                           @onchange="e => ToggleRow(row.StagingId, (bool)(e.Value ?? false))" />
+                                                           @onchange="e => _selectedStagingIds.Toggle(row.StagingId, e)" />
                                                 </td>
                                                 <td class="text-nowrap">@row.Date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)</td>
                                                 <td>
@@ -250,30 +219,25 @@
                             </div>
                         }
                     }
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" disabled="@_isBusy" @onclick="Hide">Cancel</button>
-                    @if (_preview is null)
-                    {
-                        <button type="button" class="btn btn-primary" disabled="@(_isBusy || string.IsNullOrWhiteSpace(_payload))" @onclick="HandlePreviewAsync">
-                            Preview Statement
-                        </button>
-                    }
-                    else
-                    {
-                        <button type="button" class="btn btn-primary" disabled="@(_isBusy || !CanApply)" @onclick="HandleApplyAsync">
-                            Import @_selectedStagingIds.Count Item(s)
-                        </button>
-                    }
-                </div>
-            </div>
-        </div>
-    </div>
+        </ChildContent>
+        <Actions>
+            @if (_preview is null)
+            {
+                <button type="button" class="btn btn-primary" disabled="@(_isBusy || string.IsNullOrWhiteSpace(_payload))" @onclick="HandlePreviewAsync">
+                    Preview Statement
+                </button>
+            }
+            else
+            {
+                <button type="button" class="btn btn-primary" disabled="@(_isBusy || !CanApply)" @onclick="HandleApplyAsync">
+                    Import @_selectedStagingIds.Count Item(s)
+                </button>
+            }
+        </Actions>
+    </ImportModalFrame>
 }
 
 @code {
-    private const long MaxFileSizeBytes = 5 * 1024 * 1024;
-
     [Parameter]
     public string? UserId { get; set; }
 
@@ -285,10 +249,9 @@
     private string? _errorMessage;
     private string _payload = string.Empty;
     private VisaEnrichPreviewResult? _preview;
-    private HashSet<Guid> _selectedStagingIds = [];
+    private readonly HashSet<Guid> _selectedStagingIds = [];
     private Dictionary<string, Guid?> _selectedSettlementByMonth = [];
     private Dictionary<string, bool> _convertSettlementByMonth = [];
-    private int _duplicateCount;
 
     private bool AllSelected =>
         _preview is not null &&
@@ -331,7 +294,6 @@
         _selectedStagingIds.Clear();
         _selectedSettlementByMonth.Clear();
         _convertSettlementByMonth.Clear();
-        _duplicateCount = 0;
     }
 
     private static string GetMonthKey(int year, int month) => $"{year:D4}-{month:D2}";
@@ -339,42 +301,16 @@
     private async Task HandleFileSelectedAsync(InputFileChangeEventArgs e)
     {
         _errorMessage = null;
-        var file = e.File;
-        if (file is null)
-        {
-            return;
-        }
-
-        var ext = Path.GetExtension(file.Name);
-        if (!string.Equals(ext, ".json", StringComparison.OrdinalIgnoreCase))
-        {
-            _errorMessage = "Please upload a valid .json Visa statement file.";
-            return;
-        }
-
-        if (file.Size > MaxFileSizeBytes)
-        {
-            _errorMessage = "File size exceeds the 5 MB limit.";
-            return;
-        }
-
         _isBusy = true;
-        try
+        var file = await ImportFiles.ReadTextAsync(e.File, ".json");
+        _isBusy = false;
+        if (!file.IsSuccess)
         {
-            await using var stream = file.OpenReadStream(MaxFileSizeBytes);
-            using var reader = new StreamReader(stream, Encoding.UTF8);
-            _payload = await reader.ReadToEndAsync();
-        }
-        catch (Exception)
-        {
-            _errorMessage = "Could not read the selected file.";
+            _errorMessage = file.ErrorMessage;
             return;
         }
-        finally
-        {
-            _isBusy = false;
-        }
 
+        _payload = file.Value!;
         await HandlePreviewAsync();
     }
 
@@ -405,11 +341,7 @@
             }
 
             _preview = result.Value;
-            _duplicateCount = _preview.Rows.Count(r => r.IsDuplicate);
-            _selectedStagingIds = _preview.Rows
-                .Where(r => r.SelectedByDefault)
-                .Select(r => r.StagingId)
-                .ToHashSet();
+            _selectedStagingIds.UnionWith(_preview.Rows.Where(r => r.SelectedByDefault).Select(r => r.StagingId));
 
             _selectedSettlementByMonth = [];
             _convertSettlementByMonth = [];
@@ -501,30 +433,5 @@
     private void ToggleConvertSettlement(string monthKey, bool convert)
     {
         _convertSettlementByMonth[monthKey] = convert;
-    }
-
-    private void ToggleRow(Guid stagingId, bool selected)
-    {
-        if (selected)
-        {
-            _selectedStagingIds.Add(stagingId);
-        }
-        else
-        {
-            _selectedStagingIds.Remove(stagingId);
-        }
-    }
-
-    private void ToggleSelectAll(ChangeEventArgs e)
-    {
-        if (_preview is null)
-        {
-            return;
-        }
-
-        var selectAll = (bool)(e.Value ?? false);
-        _selectedStagingIds = selectAll
-            ? _preview.Rows.Select(r => r.StagingId).ToHashSet()
-            : [];
     }
 }

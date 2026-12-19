@@ -485,7 +485,6 @@ public sealed class CategoryServiceTests : IClassFixture<SqliteTestDbFixture>
         var updateRequest = new UpdateCategoryRequest(
             Name: "Healthcare & Fitness",
             Necessity: null,
-            ParentCategoryId: null,
             ColorCode: "#222222",
             Icon: "heart",
             DisplayOrder: 5
@@ -532,92 +531,39 @@ public sealed class CategoryServiceTests : IClassFixture<SqliteTestDbFixture>
     }
 
     [Fact]
-    public async Task UpdateCategoryAsync_WhenParentCategoryDoesNotExist_FailsWithParentNotFound()
+    public async Task UpdateCategoryAsync_KeepsTheCategoryUnderItsParent()
+    {
+        // Arrange: moving is MoveSubcategoryAsync's job, which also moves transactions and rules.
+        var sut = CreateSut();
+        var userId = CreateUserId();
+        var food = await sut.CreateCategoryAsync(userId, new CreateCategoryRequest("Food"));
+        var groceries = await sut.CreateCategoryAsync(userId, new CreateCategoryRequest("Groceries", ParentCategoryId: food.Value!.Id));
+
+        // Act
+        var result = await sut.UpdateCategoryAsync(userId, groceries.Value!.Id, new UpdateCategoryRequest("Supermarket", Necessity: null));
+
+        // Assert
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Name.Should().Be("Supermarket");
+        result.Value.ParentCategoryId.Should().Be(food.Value.Id);
+    }
+
+    [Theory]
+    [InlineData("  ", null, null, "INVALID_NAME")]
+    [InlineData("Food", "red", null, "INVALID_COLOR_CODE")]
+    [InlineData("Food", null, "an-icon-name-that-is-much-longer-than-fifty-characters", "MAX_LENGTH_EXCEEDED")]
+    public async Task UpdateCategoryAsync_WithInvalidFields_ReturnsTheSharedFieldCodes(string name, string? color, string? icon, string expectedCode)
     {
         // Arrange
         var sut = CreateSut();
         var userId = CreateUserId();
-
-        var created = await sut.CreateCategoryAsync(userId, new CreateCategoryRequest("Subcategory"));
-        var categoryId = created.Value!.Id;
-
-        var nonExistentParentId = Guid.NewGuid();
-        var updateRequest = new UpdateCategoryRequest("Subcategory", Necessity: null, ParentCategoryId: nonExistentParentId);
+        var created = await sut.CreateCategoryAsync(userId, new CreateCategoryRequest("Food"));
 
         // Act
-        var result = await sut.UpdateCategoryAsync(userId, categoryId, updateRequest);
+        var result = await sut.UpdateCategoryAsync(userId, created.Value!.Id, new UpdateCategoryRequest(name, Necessity: null, ColorCode: color, Icon: icon));
 
         // Assert
-        result.Should().NotBeNull();
-        result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().Be("PARENT_NOT_FOUND");
-    }
-
-    [Fact]
-    public async Task UpdateCategoryAsync_WhenTargetParentIsAlreadySubcategory_FailsWithMaxDepthExceeded()
-    {
-        // Arrange: Parent (Depth 1) -> Subcategory1 (Depth 2), Category2 (Root)
-        var sut = CreateSut();
-        var userId = CreateUserId();
-
-        var root = await sut.CreateCategoryAsync(userId, new CreateCategoryRequest("Root"));
-        var sub1 = await sut.CreateCategoryAsync(userId, new CreateCategoryRequest("Sub1", ParentCategoryId: root.Value!.Id));
-        var cat2 = await sut.CreateCategoryAsync(userId, new CreateCategoryRequest("Cat2"));
-
-        // Act: Attempt to update Cat2 to have Sub1 as parent (which would be depth 3)
-        var updateRequest = new UpdateCategoryRequest("Cat2", Necessity: null, ParentCategoryId: sub1.Value!.Id);
-        var result = await sut.UpdateCategoryAsync(userId, cat2.Value!.Id, updateRequest);
-
-        // Assert
-        result.Should().NotBeNull();
-        result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().Be("MAX_DEPTH_EXCEEDED");
-    }
-
-    [Fact]
-    public async Task UpdateCategoryAsync_WhenCategoryHasSubcategoriesAndAttemptingToSetParent_FailsWithMaxDepthExceeded()
-    {
-        // Arrange: ParentA has SubA. We also have ParentB.
-        // Attempting to make ParentA a child of ParentB would make SubA a 3rd-level child.
-        var sut = CreateSut();
-        var userId = CreateUserId();
-
-        var parentA = await sut.CreateCategoryAsync(userId, new CreateCategoryRequest("Parent A"));
-        var parentAId = parentA.Value!.Id;
-        await sut.CreateCategoryAsync(userId, new CreateCategoryRequest("Sub A", ParentCategoryId: parentAId));
-
-        var parentB = await sut.CreateCategoryAsync(userId, new CreateCategoryRequest("Parent B"));
-        var parentBId = parentB.Value!.Id;
-
-        // Act: Attempt to set ParentB as parent of ParentA
-        var updateRequest = new UpdateCategoryRequest("Parent A", Necessity: null, ParentCategoryId: parentBId);
-        var result = await sut.UpdateCategoryAsync(userId, parentAId, updateRequest);
-
-        // Assert
-        result.Should().NotBeNull();
-        result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().Be("MAX_DEPTH_EXCEEDED");
-    }
-
-    [Fact]
-    public async Task UpdateCategoryAsync_WhenSettingSelfAsParent_ReturnsFailure()
-    {
-        // Arrange
-        var sut = CreateSut();
-        var userId = CreateUserId();
-
-        var created = await sut.CreateCategoryAsync(userId, new CreateCategoryRequest("Self Category"));
-        var categoryId = created.Value!.Id;
-
-        var selfParentRequest = new UpdateCategoryRequest("Self Category", Necessity: null, ParentCategoryId: categoryId);
-
-        // Act
-        var result = await sut.UpdateCategoryAsync(userId, categoryId, selfParentRequest);
-
-        // Assert
-        result.Should().NotBeNull();
-        result.IsSuccess.Should().BeFalse();
-        result.ErrorMessage.Should().NotBeNullOrWhiteSpace();
+        result.ErrorCode.Should().Be(expectedCode);
     }
 
     #endregion
@@ -1134,9 +1080,9 @@ public sealed class CategoryServiceTests : IClassFixture<SqliteTestDbFixture>
 
         // Act
         var toInherit = await sut.UpdateCategoryAsync(seed.UserId, seed.Furniture.Id,
-            new UpdateCategoryRequest("Furniture", Necessity: null, ParentCategoryId: seed.Housing.Id));
+            new UpdateCategoryRequest("Furniture", Necessity: null));
         var toOverride = await sut.UpdateCategoryAsync(seed.UserId, seed.Gym.Id,
-            new UpdateCategoryRequest("Gym", Necessity: SpendingNecessity.Essential, ParentCategoryId: seed.Leisure.Id));
+            new UpdateCategoryRequest("Gym", Necessity: SpendingNecessity.Essential));
 
         // Assert
         toInherit.Value!.Necessity.Should().BeNull();
@@ -1145,22 +1091,6 @@ public sealed class CategoryServiceTests : IClassFixture<SqliteTestDbFixture>
         toOverride.Value.EffectiveNecessity.Should().Be(SpendingNecessity.Essential);
         (await GetStoredNecessityAsync(seed.Furniture.Id)).Should().BeNull();
         (await GetStoredNecessityAsync(seed.Gym.Id)).Should().Be(SpendingNecessity.Essential);
-    }
-
-    [Fact]
-    public async Task UpdateCategoryAsync_PromotingInheritingSubcategoryToMain_KeepsItsEffectiveValue()
-    {
-        // Arrange
-        var seed = await SeedNecessityScenarioAsync();
-
-        // Act: Rent (inherits Essential) becomes a main category.
-        var result = await CreateSut().UpdateCategoryAsync(seed.UserId, seed.Rent.Id,
-            new UpdateCategoryRequest("Rent", Necessity: null, ParentCategoryId: null));
-
-        // Assert
-        result.IsSuccess.Should().BeTrue();
-        result.Value!.Necessity.Should().Be(SpendingNecessity.Essential);
-        (await GetStoredNecessityAsync(seed.Rent.Id)).Should().Be(SpendingNecessity.Essential);
     }
 
     [Fact]

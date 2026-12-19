@@ -20,10 +20,6 @@ public class CategoryTransferService(
     public const int CurrentFormatVersion = 2;
     public const long MaxImportBytes = 1L * 1024L * 1024L; // 1 MB
 
-    private const int MaxCategoryNameLength = 100;
-    private const int MaxColorCodeLength = 7;
-    private const int MaxIconLength = 50;
-
     internal static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
@@ -448,27 +444,14 @@ public class CategoryTransferService(
 
     private static (string Message, string Code)? ValidateCategoryFields(string? name, string? colorCode, string? icon, string label)
     {
-        if (string.IsNullOrWhiteSpace(name))
+        var check = CategoryFields.Normalize(name, colorCode, icon);
+        if (check.IsSuccess)
         {
-            return ($"{label} has no name.", "INVALID_CATEGORY");
+            return null;
         }
 
-        if (name.Trim().Length > MaxCategoryNameLength)
-        {
-            return ($"{label} '{name.Trim()}' is longer than {MaxCategoryNameLength} characters.", "INVALID_CATEGORY");
-        }
-
-        if (colorCode is not null && colorCode.Trim().Length > MaxColorCodeLength)
-        {
-            return ($"{label} '{name.Trim()}' has an invalid color code.", "INVALID_CATEGORY");
-        }
-
-        if (icon is not null && icon.Trim().Length > MaxIconLength)
-        {
-            return ($"{label} '{name.Trim()}' has an icon name longer than {MaxIconLength} characters.", "INVALID_CATEGORY");
-        }
-
-        return null;
+        var subject = string.IsNullOrWhiteSpace(name) ? label : $"{label} '{name.Trim()}'";
+        return ($"{subject}: {check.ErrorMessage}", "INVALID_CATEGORY");
     }
 
     private static Dictionary<string, Category> GetSubcategoryMap(
@@ -511,8 +494,7 @@ public class CategoryTransferService(
             ? rule.Conditions?.FirstOrDefault(c => c is not null && !c.IsExclude)?.Pattern?.Trim() ?? string.Empty
             : rule.Name.Trim();
 
-    private static string? NullIfBlank(string? value) =>
-        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    private static string? NullIfBlank(string? value) => CategoryFields.NullIfBlank(value);
 
     // A number outside the enum (hand-edited file) is treated as missing.
     private static SpendingNecessity? DefinedOrNull(SpendingNecessity? value) =>

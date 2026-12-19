@@ -7,6 +7,7 @@ namespace Expenses.Data.Configurations;
 public class CategoryConfiguration : IEntityTypeConfiguration<Category>
 {
     public const int MaxNameLength = 100;
+    public const int MaxIconLength = 50;
 
     public void Configure(EntityTypeBuilder<Category> builder)
     {
@@ -25,7 +26,7 @@ public class CategoryConfiguration : IEntityTypeConfiguration<Category>
             .HasMaxLength(7);
 
         builder.Property(c => c.Icon)
-            .HasMaxLength(50);
+            .HasMaxLength(MaxIconLength);
 
         builder.HasIndex(c => c.UserId);
 

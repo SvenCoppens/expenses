@@ -506,11 +506,9 @@ public sealed class ExpenseTrackerUiIntegrationTests : TestContext, IClassFixtur
 
         // Act - Click "Edit" and update values
         cut.Find("button[title='Edit']").Click();
-        var activeRow = cut.FindAll("tbody tr")[0];
-        var textInputs = activeRow.QuerySelectorAll("input[type='text'], input:not([type])").ToList();
-        textInputs.First().Change("Technical Books");
-        var amountInput = activeRow.QuerySelector("input[type='number'], input[step='0.01']");
-        amountInput?.Change("49.99");
+        // Each change re-renders the row, so look it up again every time.
+        cut.FindAll("tbody tr")[0].QuerySelectorAll("input[type='text'], input:not([type])").First().Change("Technical Books");
+        cut.FindAll("tbody tr")[0].QuerySelector("input[type='number'], input[step='0.01']")?.Change("49.99");
         cut.Find("button[title='Save']").Click();
 
         // Assert - UI reflects updated row

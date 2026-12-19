@@ -314,17 +314,13 @@ public sealed class TransactionsGridTests : BunitTestContext
         var editButton = FindRowEditButton(rows[0]);
         editButton.Click();
 
-        // Act 2: Mutate input values
-        var activeRow = cut.FindAll("tbody tr")[0];
-        var descInput = activeRow.QuerySelectorAll("input[type='text'], input:not([type])").First();
-        descInput.Change("Modified Discarded Description");
-
-        var amountInput = activeRow.QuerySelector("input[type='number'], input[step='0.01']");
-        amountInput?.Change("999.99");
+        // Act 2: Mutate input values (each change re-renders the row, so look it up again every time)
+        IElement EditRow() => cut.FindAll("tbody tr")[0];
+        EditRow().QuerySelectorAll("input[type='text'], input:not([type])").First().Change("Modified Discarded Description");
+        EditRow().QuerySelector("input[type='number'], input[step='0.01']")?.Change("999.99");
 
         // Act 3: Click Cancel button
-        var cancelButton = FindRowCancelButton(activeRow);
-        cancelButton.Click();
+        FindRowCancelButton(EditRow()).Click();
 
         // Assert: Row exits edit mode and restores original values
         var rowsAfterCancel = cut.FindAll("tbody tr");
@@ -367,25 +363,20 @@ public sealed class TransactionsGridTests : BunitTestContext
         var editButton = FindRowEditButton(rows[0]);
         editButton.Click();
 
-        var activeRow = cut.FindAll("tbody tr")[0];
+        // Act 2: Update fields (each change re-renders the row, so look it up again every time)
+        IElement EditRow() => cut.FindAll("tbody tr")[0];
+        List<IElement> TextInputs() => EditRow().QuerySelectorAll("input[type='text'], input:not([type])").ToList();
 
-        // Act 2: Update fields
-        var textInputs = activeRow.QuerySelectorAll("input[type='text'], input:not([type])").ToList();
-        var descInput = textInputs.First();
-        descInput.Change("Updated Organic Groceries");
+        TextInputs().First().Change("Updated Organic Groceries");
+        EditRow().QuerySelector("input[type='number'], input[step='0.01']")?.Change("42.50");
 
-        var amountInput = activeRow.QuerySelector("input[type='number'], input[step='0.01']");
-        amountInput?.Change("42.50");
-
-        if (textInputs.Count > 1)
+        if (TextInputs().Count > 1)
         {
-            var notesInput = textInputs.Last();
-            notesInput.Change("Added loyalty discount");
+            TextInputs().Last().Change("Added loyalty discount");
         }
 
         // Act 3: Click Save
-        var saveButton = FindRowSaveButton(activeRow);
-        saveButton.Click();
+        FindRowSaveButton(EditRow()).Click();
 
         // Assert: Service invoked with updated parameters
         MockTransactionService.Received(1).UpdateTransactionAsync(

@@ -331,13 +331,13 @@ else
                         <tr @key="transaction.Id" class="table-warning @rowClass">
                             <td></td>
                             <td>
-                                <input type="date" class="form-control form-control-sm" value="@_editRow.Date.ToString("yyyy-MM-dd")" @onchange="OnEditDateChanged" />
+                                <input type="date" class="form-control form-control-sm" @bind="_editRow.Date" />
                             </td>
                             <td>
-                                <input type="text" class="form-control form-control-sm" value="@_editRow.Description" @onchange="OnEditDescriptionChanged" />
+                                <input type="text" class="form-control form-control-sm" @bind="_editRow.Description" />
                             </td>
                             <td>
-                                <select class="form-select form-select-sm" value="@(_editRow.CategoryId?.ToString() ?? "")" @onchange="OnEditCategorySelectChanged">
+                                <select class="form-select form-select-sm" @bind="_editRow.CategoryId" @bind:after="OnEditCategoryChanged">
                                     <option value="">-- None --</option>
                                     @foreach (var c in _categories)
                                     {
@@ -346,7 +346,7 @@ else
                                 </select>
                             </td>
                             <td>
-                                <select class="form-select form-select-sm" value="@(_editRow.SubcategoryId?.ToString() ?? "")" @onchange="OnEditSubcategorySelectChanged">
+                                <select class="form-select form-select-sm" @bind="_editRow.SubcategoryId">
                                     <option value="">-- None --</option>
                                     @foreach (var sc in GetSubcategoriesFor(_editRow.CategoryId))
                                     {
@@ -355,13 +355,13 @@ else
                                 </select>
                             </td>
                             <td>
-                                <select class="form-select form-select-sm" value="@_editRow.Type" @onchange="OnEditTypeSelectChanged">
+                                <select class="form-select form-select-sm" @bind="_editRow.Type">
                                     <option value="@TransactionType.Expense">Expense</option>
                                     <option value="@TransactionType.Income">Income</option>
                                     <option value="@TransactionType.Transfer">Transfer</option>
                                     <option value="@TransactionType.Refund">Refund</option>
                                 </select>
-                                <select class="form-select form-select-sm mt-1" title="Paid with" data-testid="edit-payment-method" value="@_editRow.PaymentMethod" @onchange="OnEditPaymentMethodChanged">
+                                <select class="form-select form-select-sm mt-1" title="Paid with" data-testid="edit-payment-method" @bind="_editRow.PaymentMethod">
                                     @foreach (var method in Enum.GetValues<PaymentMethod>())
                                     {
                                         <option value="@method">@method.ToDisplayName()</option>
@@ -369,10 +369,10 @@ else
                                 </select>
                             </td>
                             <td>
-                                <input type="number" step="0.01" class="form-control form-control-sm text-end" value="@(_editRow.Amount?.ToString(CultureInfo.InvariantCulture) ?? string.Empty)" @onchange="OnEditAmountChanged" />
+                                <input type="number" step="0.01" class="form-control form-control-sm text-end" @bind="_editRow.Amount" />
                             </td>
                             <td>
-                                <input type="text" class="form-control form-control-sm" placeholder="Notes" value="@_editRow.Notes" @onchange="OnEditNotesChanged" />
+                                <input type="text" class="form-control form-control-sm" placeholder="Notes" @bind="_editRow.Notes" />
                                 @if (_editRow.Type != TransactionType.Transfer || _editRow.TransactionGroupId.HasValue)
                                 {
                                     <select class="form-select form-select-sm mt-1" title="Transaction group" data-testid="edit-transaction-group"
@@ -388,7 +388,7 @@ else
                                     {
                                         <input type="text" maxlength="100" class="form-control form-control-sm mt-1" placeholder="New transaction group name"
                                                data-testid="edit-new-transaction-group-name"
-                                               value="@_editRow.NewTransactionGroupName" @onchange="e => _editRow.NewTransactionGroupName = e.Value?.ToString()" />
+                                               @bind="_editRow.NewTransactionGroupName" />
                                     }
                                     @if (_editRow.Type == TransactionType.Income && _editRow.TransactionGroupChanged &&
                                          (_editRow.TransactionGroupId.HasValue || _editRow.CreatesNewTransactionGroup))
@@ -575,14 +575,6 @@ else
     {
         _filterVm.SelectedPaymentMethods = selected;
         return LoadTransactionsAsync();
-    }
-
-    private void OnEditPaymentMethodChanged(ChangeEventArgs e)
-    {
-        if (_editRow != null && Enum.TryParse<PaymentMethod>(e.Value?.ToString(), out var method))
-        {
-            _editRow.PaymentMethod = method;
-        }
     }
 
     private Task OnCategoryFilterChangedAsync(HashSet<Guid> selected)
@@ -1336,83 +1328,12 @@ else
                               : ".");
     }
 
-    private void OnEditDateChanged(ChangeEventArgs e)
-    {
-        if (_editRow != null && DateOnly.TryParse(e.Value?.ToString(), out var date))
-        {
-            _editRow.Date = date;
-        }
-    }
-
-    private void OnEditDescriptionChanged(ChangeEventArgs e)
-    {
-        if (_editRow != null)
-        {
-            _editRow.Description = e.Value?.ToString() ?? string.Empty;
-        }
-    }
-
-    private void OnEditCategorySelectChanged(ChangeEventArgs e)
-    {
-        if (_editRow != null)
-        {
-            var str = e.Value?.ToString();
-            _editRow.CategoryId = Guid.TryParse(str, out var catId) ? catId : null;
-            OnEditCategoryChanged();
-        }
-    }
-
-    private void OnEditSubcategorySelectChanged(ChangeEventArgs e)
-    {
-        if (_editRow != null)
-        {
-            var str = e.Value?.ToString();
-            _editRow.SubcategoryId = Guid.TryParse(str, out var subId) ? subId : null;
-        }
-    }
-
-    private void OnEditTypeSelectChanged(ChangeEventArgs e)
-    {
-        if (_editRow != null && Enum.TryParse<TransactionType>(e.Value?.ToString(), out var type))
-        {
-            _editRow.Type = type;
-        }
-    }
-
-    private void OnEditAmountChanged(ChangeEventArgs e)
-    {
-        if (_editRow != null)
-        {
-            _editRow.Amount = decimal.TryParse(e.Value?.ToString(), NumberStyles.Any, CultureInfo.InvariantCulture, out var amount)
-                ? amount
-                : null;
-        }
-    }
-
-    private void OnEditNotesChanged(ChangeEventArgs e)
-    {
-        if (_editRow != null)
-        {
-            _editRow.Notes = e.Value?.ToString();
-        }
-    }
-
+    // A subcategory that doesn't belong to the newly chosen category is cleared.
     private void OnEditCategoryChanged()
     {
-        if (_editRow != null)
+        if (_editRow?.SubcategoryId is { } subId && GetSubcategoriesFor(_editRow.CategoryId).All(s => s.Id != subId))
         {
-            if (!_editRow.CategoryId.HasValue)
-            {
-                _editRow.SubcategoryId = null;
-            }
-            else
-            {
-                var validSubcategories = GetSubcategoriesFor(_editRow.CategoryId);
-                if (_editRow.SubcategoryId.HasValue && !validSubcategories.Any(s => s.Id == _editRow.SubcategoryId.Value))
-                {
-                    _editRow.SubcategoryId = null;
-                }
-            }
+            _editRow.SubcategoryId = null;
         }
     }
 

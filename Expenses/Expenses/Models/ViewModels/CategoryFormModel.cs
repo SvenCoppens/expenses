@@ -36,7 +36,6 @@ public class CategoryFormModel
     public UpdateCategoryRequest ToUpdateRequest() => new(
         Name: Name.Trim(),
         Necessity: Necessity,
-        ParentCategoryId: ParentCategoryId,
         ColorCode: ColorCode,
         Icon: Icon,
         DisplayOrder: DisplayOrder

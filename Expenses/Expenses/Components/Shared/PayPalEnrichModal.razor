@@ -1,6 +1,4 @@
 @using System.Globalization
-@using System.Text
-@using Microsoft.AspNetCore.Components.Forms
 @using Expenses.Models.DTOs
 @using Expenses.Models.Enums
 @using Expenses.Services.PayPal
@@ -9,21 +7,9 @@
 
 @if (_isOpen)
 {
-    <div class="modal fade show d-block paypal-enrich-modal" tabindex="-1" role="dialog" style="background-color: rgba(0,0,0,0.5);">
-        <div class="modal-dialog modal-xl modal-dialog-scrollable">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <h5 class="modal-title">Enrich PayPal Transactions</h5>
-                    <button type="button" class="btn-close" aria-label="Close" disabled="@_isBusy" @onclick="Hide"></button>
-                </div>
-                <div class="modal-body">
-                    @if (!string.IsNullOrEmpty(_errorMessage))
-                    {
-                        <div class="alert alert-danger" role="alert">
-                            @_errorMessage
-                        </div>
-                    }
-
+    <ImportModalFrame Title="Enrich PayPal Transactions" CssClass="paypal-enrich-modal" IsBusy="_isBusy" ErrorMessage="@_errorMessage"
+                      BusyText="@(_preview is null ? "Matching PayPal records against your transactions..." : null)" OnClose="Hide">
+        <ChildContent>
                     @if (_preview is null)
                     {
                         <p class="text-muted small">
@@ -58,14 +44,6 @@
                                 Only overwrite categories on Uncategorized or <code>Needs Review</code> transactions
                             </label>
                         </div>
-
-                        @if (_isBusy)
-                        {
-                            <div class="d-flex align-items-center gap-2 text-primary mt-3">
-                                <div class="spinner-border spinner-border-sm" role="status"></div>
-                                <span>Matching PayPal records against your transactions...</span>
-                            </div>
-                        }
                     }
                     else
                     {
@@ -84,16 +62,7 @@
                             </button>
                         </div>
 
-                        @if (_preview.Warnings.Count > 0)
-                        {
-                            <div class="alert alert-warning py-2 small">
-                                <strong>Parser notices:</strong> @string.Join(" | ", _preview.Warnings.Take(5))
-                                @if (_preview.Warnings.Count > 5)
-                                {
-                                    <span> (+@(_preview.Warnings.Count - 5) more)</span>
-                                }
-                            </div>
-                        }
+                        <ImportWarnings Warnings="_preview.Warnings" Label="parser notice(s)" />
 
                         @if (_preview.MatchedRows.Count == 0)
                         {
@@ -113,7 +82,7 @@
                                                        aria-label="Select all matched rows"
                                                        checked="@AllSelected"
                                                        disabled="@_isBusy"
-                                                       @onchange="ToggleSelectAll" />
+                                                       @onchange="e => _selectedIds.ToggleAll(_preview.MatchedRows.Select(r => r.TransactionId), e)" />
                                             </th>
                                             <th>Date</th>
                                             <th>Current Description → Enriched</th>
@@ -131,7 +100,7 @@
                                                            class="form-check-input"
                                                            checked="@isSelected"
                                                            disabled="@_isBusy"
-                                                           @onchange="e => ToggleRow(row.TransactionId, (bool)(e.Value ?? false))" />
+                                                           @onchange="e => _selectedIds.Toggle(row.TransactionId, e)" />
                                                 </td>
                                                 <td class="text-nowrap">
                                                     <div>@row.TransactionDate.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)</div>
@@ -182,30 +151,25 @@
                             </div>
                         }
                     }
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" disabled="@_isBusy" @onclick="Hide">Cancel</button>
-                    @if (_preview is null)
-                    {
-                        <button type="button" class="btn btn-primary" disabled="@(_isBusy || string.IsNullOrWhiteSpace(_payload))" @onclick="HandlePreviewAsync">
-                            Preview Matches
-                        </button>
-                    }
-                    else
-                    {
-                        <button type="button" class="btn btn-primary" disabled="@(_isBusy || _selectedIds.Count == 0)" @onclick="HandleApplyAsync">
-                            Apply to @_selectedIds.Count Transaction(s)
-                        </button>
-                    }
-                </div>
-            </div>
-        </div>
-    </div>
+        </ChildContent>
+        <Actions>
+            @if (_preview is null)
+            {
+                <button type="button" class="btn btn-primary" disabled="@(_isBusy || string.IsNullOrWhiteSpace(_payload))" @onclick="HandlePreviewAsync">
+                    Preview Matches
+                </button>
+            }
+            else
+            {
+                <button type="button" class="btn btn-primary" disabled="@(_isBusy || _selectedIds.Count == 0)" @onclick="HandleApplyAsync">
+                    Apply to @_selectedIds.Count Transaction(s)
+                </button>
+            }
+        </Actions>
+    </ImportModalFrame>
 }
 
 @code {
-    private const long MaxFileSizeBytes = 5 * 1024 * 1024;
-
     [Parameter]
     public string? UserId { get; set; }
 
@@ -218,7 +182,7 @@
     private string _payload = string.Empty;
     private bool _onlyRecategorizeUncategorized = true;
     private PayPalEnrichPreviewResult? _preview;
-    private HashSet<Guid> _selectedIds = [];
+    private readonly HashSet<Guid> _selectedIds = [];
 
     private bool AllSelected =>
         _preview is not null &&
@@ -261,43 +225,16 @@
     private async Task HandleFileSelectedAsync(InputFileChangeEventArgs e)
     {
         _errorMessage = null;
-        var file = e.File;
-        if (file is null)
-        {
-            return;
-        }
-
-        var ext = Path.GetExtension(file.Name);
-        if (!string.Equals(ext, ".csv", StringComparison.OrdinalIgnoreCase) &&
-            !string.Equals(ext, ".json", StringComparison.OrdinalIgnoreCase))
-        {
-            _errorMessage = "Please upload a valid .csv or .json PayPal export file.";
-            return;
-        }
-
-        if (file.Size > MaxFileSizeBytes)
-        {
-            _errorMessage = "File size exceeds the 5 MB limit.";
-            return;
-        }
-
         _isBusy = true;
-        try
+        var file = await ImportFiles.ReadTextAsync(e.File, ".csv", ".json");
+        _isBusy = false;
+        if (!file.IsSuccess)
         {
-            await using var stream = file.OpenReadStream(MaxFileSizeBytes);
-            using var reader = new StreamReader(stream, Encoding.UTF8);
-            _payload = await reader.ReadToEndAsync();
-        }
-        catch (Exception)
-        {
-            _errorMessage = "Could not read the selected file.";
+            _errorMessage = file.ErrorMessage;
             return;
         }
-        finally
-        {
-            _isBusy = false;
-        }
 
+        _payload = file.Value!;
         await HandlePreviewAsync();
     }
 
@@ -332,10 +269,7 @@
             }
 
             _preview = result.Value;
-            _selectedIds = _preview.MatchedRows
-                .Where(r => r.SelectedByDefault)
-                .Select(r => r.TransactionId)
-                .ToHashSet();
+            _selectedIds.UnionWith(_preview.MatchedRows.Where(r => r.SelectedByDefault).Select(r => r.TransactionId));
         }
         finally
         {
@@ -380,30 +314,5 @@
         {
             _isBusy = false;
         }
-    }
-
-    private void ToggleRow(Guid id, bool selected)
-    {
-        if (selected)
-        {
-            _selectedIds.Add(id);
-        }
-        else
-        {
-            _selectedIds.Remove(id);
-        }
-    }
-
-    private void ToggleSelectAll(ChangeEventArgs e)
-    {
-        if (_preview is null)
-        {
-            return;
-        }
-
-        var selectAll = (bool)(e.Value ?? false);
-        _selectedIds = selectAll
-            ? _preview.MatchedRows.Select(r => r.TransactionId).ToHashSet()
-            : [];
     }
 }

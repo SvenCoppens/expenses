@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Expenses.Common;
 using Expenses.Data;
 using Expenses.Models.DTOs;
@@ -9,12 +8,10 @@ using Microsoft.Extensions.Logging;
 
 namespace Expenses.Services.Categories;
 
-public partial class CategoryService(
+public class CategoryService(
     IDbContextFactory<ApplicationDbContext> dbContextFactory,
     ILogger<CategoryService> logger) : ICategoryService
 {
-    [GeneratedRegex("^#(?:[0-9a-fA-F]{3}){1,2}$")]
-    private static partial Regex HexColorRegex();
     public async Task<Result<IReadOnlyList<CategoryDto>>> GetCategoriesAsync(
         string userId,
         CancellationToken cancellationToken = default)
@@ -95,27 +92,10 @@ public partial class CategoryService(
             return Result<CategoryDto>.Failure("Request cannot be null.", "INVALID_REQUEST");
         }
 
-        if (string.IsNullOrWhiteSpace(request.Name))
+        var fields = CategoryFields.Normalize(request.Name, request.ColorCode, request.Icon);
+        if (!fields.IsSuccess)
         {
-            return Result<CategoryDto>.Failure("Category name cannot be empty.", "INVALID_NAME");
-        }
-
-        var trimmedName = request.Name.Trim();
-        if (trimmedName.Length > 100)
-        {
-            return Result<CategoryDto>.Failure("Category name cannot exceed 100 characters.", "MAX_LENGTH_EXCEEDED");
-        }
-
-        var trimmedColor = string.IsNullOrWhiteSpace(request.ColorCode) ? null : request.ColorCode.Trim();
-        if (trimmedColor is not null && !HexColorRegex().IsMatch(trimmedColor))
-        {
-            return Result<CategoryDto>.Failure("Color must be a valid hex code (e.g. #FF5733).", "INVALID_COLOR_CODE");
-        }
-
-        var trimmedIcon = string.IsNullOrWhiteSpace(request.Icon) ? null : request.Icon.Trim();
-        if (trimmedIcon is { Length: > 50 })
-        {
-            return Result<CategoryDto>.Failure("Icon cannot exceed 50 characters.", "MAX_LENGTH_EXCEEDED");
+            return Result<CategoryDto>.Failure(fields.ErrorMessage!, fields.ErrorCode);
         }
 
         if (request.Necessity is { } necessity && !Enum.IsDefined(necessity))
@@ -149,10 +129,10 @@ public partial class CategoryService(
             {
                 Id = Guid.NewGuid(),
                 UserId = userId,
-                Name = trimmedName,
+                Name = fields.Value!.Name,
                 ParentCategoryId = request.ParentCategoryId,
-                ColorCode = trimmedColor,
-                Icon = trimmedIcon,
+                ColorCode = fields.Value.ColorCode,
+                Icon = fields.Value.Icon,
                 DisplayOrder = request.DisplayOrder,
                 // A main category always carries a value; a subcategory without one inherits.
                 Necessity = parent is null
@@ -190,32 +170,10 @@ public partial class CategoryService(
             return Result<CategoryDto>.Failure("Request cannot be null.", "INVALID_REQUEST");
         }
 
-        if (string.IsNullOrWhiteSpace(request.Name))
+        var fields = CategoryFields.Normalize(request.Name, request.ColorCode, request.Icon);
+        if (!fields.IsSuccess)
         {
-            return Result<CategoryDto>.Failure("Category name cannot be empty.", "INVALID_NAME");
-        }
-
-        var trimmedName = request.Name.Trim();
-        if (trimmedName.Length > 100)
-        {
-            return Result<CategoryDto>.Failure("Category name cannot exceed 100 characters.", "MAX_LENGTH_EXCEEDED");
-        }
-
-        var trimmedColor = string.IsNullOrWhiteSpace(request.ColorCode) ? null : request.ColorCode.Trim();
-        if (trimmedColor is not null && !HexColorRegex().IsMatch(trimmedColor))
-        {
-            return Result<CategoryDto>.Failure("Color must be a valid hex code (e.g. #FF5733).", "INVALID_COLOR_CODE");
-        }
-
-        var trimmedIcon = string.IsNullOrWhiteSpace(request.Icon) ? null : request.Icon.Trim();
-        if (trimmedIcon is { Length: > 50 })
-        {
-            return Result<CategoryDto>.Failure("Icon cannot exceed 50 characters.", "MAX_LENGTH_EXCEEDED");
-        }
-
-        if (request.ParentCategoryId.HasValue && request.ParentCategoryId.Value == id)
-        {
-            return Result<CategoryDto>.Failure("A category cannot be its own parent.", "INVALID_PARENT");
+            return Result<CategoryDto>.Failure(fields.ErrorMessage!, fields.ErrorCode);
         }
 
         if (request.Necessity is { } necessity && !Enum.IsDefined(necessity))
@@ -229,6 +187,7 @@ public partial class CategoryService(
 
             var category = await context.Categories
                 .Include(c => c.Subcategories)
+                .Include(c => c.ParentCategory)
                 .FirstOrDefaultAsync(c => c.Id == id && c.UserId == userId, cancellationToken);
 
             if (category is null)
@@ -236,53 +195,20 @@ public partial class CategoryService(
                 return Result<CategoryDto>.Failure("Category not found.", "CATEGORY_NOT_FOUND");
             }
 
-            // What the category resolves to before this update: a subcategory promoted to main keeps it.
-            var currentParentNecessity = category.ParentCategoryId.HasValue
-                ? await context.Categories
-                    .AsNoTracking()
-                    .Where(c => c.Id == category.ParentCategoryId.Value)
-                    .Select(c => c.Necessity)
-                    .FirstOrDefaultAsync(cancellationToken)
-                : null;
-            var effectiveBefore = SpendingNecessityResolver.Resolve(currentParentNecessity, category.Necessity);
-
-            Category? parent = null;
-            if (request.ParentCategoryId.HasValue)
-            {
-                if (category.Subcategories.Count > 0)
-                {
-                    return Result<CategoryDto>.Failure("Cannot nest categories more than 2 levels deep.", "MAX_DEPTH_EXCEEDED");
-                }
-
-                parent = await context.Categories
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(c => c.Id == request.ParentCategoryId.Value && c.UserId == userId, cancellationToken);
-
-                if (parent is null)
-                {
-                    return Result<CategoryDto>.Failure("Parent category not found.", "PARENT_NOT_FOUND");
-                }
-
-                if (parent.ParentCategoryId.HasValue)
-                {
-                    return Result<CategoryDto>.Failure("Cannot nest categories more than 2 levels deep.", "MAX_DEPTH_EXCEEDED");
-                }
-            }
-
-            category.Name = trimmedName;
-            category.ParentCategoryId = request.ParentCategoryId;
-            category.ColorCode = trimmedColor;
-            category.Icon = trimmedIcon;
+            category.Name = fields.Value!.Name;
+            category.ColorCode = fields.Value.ColorCode;
+            category.Icon = fields.Value.Icon;
             category.DisplayOrder = request.DisplayOrder;
-            category.Necessity = parent is null
-                ? request.Necessity ?? effectiveBefore
+            // A main category always keeps a value; a subcategory's null means "inherit".
+            category.Necessity = category.ParentCategoryId is null
+                ? request.Necessity ?? category.Necessity ?? SpendingNecessityResolver.Default
                 : request.Necessity;
 
             await context.SaveChangesAsync(cancellationToken);
 
             logger.LogInformation("Updated category {CategoryId} for user {UserId}", category.Id, userId);
 
-            return Result<CategoryDto>.Success(MapToDto(category, parent?.Necessity));
+            return Result<CategoryDto>.Success(MapToDto(category));
         }
         catch (Exception ex)
         {
