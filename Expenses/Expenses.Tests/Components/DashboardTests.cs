@@ -78,36 +78,11 @@ public sealed class DashboardTests : BunitTestContext
             [
                 new MerchantSpendingDto("Supermarket", 420m, 2, 42.0m)
             ],
-            LargestExpenses:
-            [
-                new TransactionDto(
-                    Guid.NewGuid(),
-                    new DateOnly(2026, 11, 15),
-                    420m,
-                    "Weekly Groceries",
-                    TransactionType.Expense,
-                    foodId,
-                    "Food",
-                    groceriesId,
-                    "Groceries",
-                    null,
-                    DateTime.UtcNow)
-            ],
-            RecentTransactions:
-            [
-                new TransactionDto(
-                    Guid.NewGuid(),
-                    new DateOnly(2026, 11, 15),
-                    420m,
-                    "Weekly Groceries",
-                    TransactionType.Expense,
-                    foodId,
-                    "Food",
-                    groceriesId,
-                    "Groceries",
-                    null,
-                    DateTime.UtcNow)
-            ]);
+            LargestExpenses: [WeeklyGroceries()],
+            RecentTransactions: [WeeklyGroceries()]);
+
+        TransactionDto WeeklyGroceries() => TestData.Transaction("Weekly Groceries", 420m, new DateOnly(2026, 11, 15),
+            categoryId: foodId, categoryName: "Food", subcategoryId: groceriesId, subcategoryName: "Groceries");
     }
 
     [Fact]
@@ -280,9 +255,8 @@ public sealed class DashboardTests : BunitTestContext
     {
         // Arrange: only a refund in this period, so net expenses are negative and Food shows a surplus.
         var foodId = Guid.NewGuid();
-        var refund = new TransactionDto(
-            Guid.NewGuid(), new DateOnly(2026, 11, 12), 300m, "Dinner payback", TransactionType.Refund,
-            foodId, "Food", null, null, null, DateTime.UtcNow);
+        var refund = TestData.Transaction("Dinner payback", 300m, new DateOnly(2026, 11, 12), TransactionType.Refund,
+            categoryId: foodId, categoryName: "Food");
 
         var summary = CreateSampleSummary() with
         {

@@ -66,26 +66,7 @@ public class VisaEnrichmentService(
         {
             await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
 
-            var rules = await context.CategoryRules
-                .AsNoTracking()
-                .Where(r => r.UserId == userId && r.IsEnabled)
-                .OrderBy(r => r.Priority)
-                .ThenBy(r => r.CreatedAtUtc)
-                .Select(r => new CategoryRuleDto(
-                    r.Id,
-                    r.Name,
-                    r.Priority,
-                    r.IsEnabled,
-                    r.Conditions,
-                    r.TransactionTypeFilter,
-                    r.MinAmount,
-                    r.MaxAmount,
-                    r.CategoryId,
-                    r.Category != null ? r.Category.Name : string.Empty,
-                    r.SubcategoryId,
-                    r.Subcategory != null ? r.Subcategory.Name : null,
-                    r.MarkAsRefund))
-                .ToListAsync(cancellationToken);
+            var rules = await CategoryRuleQueries.LoadEnabledAsync(context, userId, cancellationToken);
 
             // Compute overall date range for settlement matching + duplicate detection
             var minStatementStart = statements
@@ -214,9 +195,7 @@ public class VisaEnrichmentService(
 
                 var dupMatch = duplicateDetector.FindMatch(tx.Date, tx.Amount, tx.Description);
                 var isDuplicate = dupMatch is not null;
-                var dupReason = dupMatch is not null
-                    ? $"Matches existing transaction on {dupMatch.Date:yyyy-MM-dd} ({dupMatch.Description}, €{dupMatch.Amount:N2})"
-                    : null;
+                var dupReason = dupMatch is not null ? ImportDuplicateDetector.DescribeMatch(dupMatch) : null;
 
                 stagedRows.Add(new VisaItemPreviewRow(
                     StagingId: Guid.NewGuid(),
@@ -305,8 +284,7 @@ public class VisaEnrichmentService(
                     }
                     else if (!tx.Notes.Contains($"Visa {conversion.Month:D2}/{conversion.Year}", StringComparison.OrdinalIgnoreCase))
                     {
-                        var combined = $"{tx.Notes.Trim()} | {marker}";
-                        tx.Notes = combined.Length > 500 ? combined[..500] : combined;
+                        tx.Notes = ImportText.Notes($"{tx.Notes.Trim()} | {marker}");
                     }
 
                     if (tx.Type != TransactionType.Transfer)
@@ -339,22 +317,6 @@ public class VisaEnrichmentService(
                         continue;
                     }
 
-                    var desc = item.Description.Trim();
-                    if (desc.Length > 250)
-                    {
-                        desc = desc[..250];
-                    }
-
-                    string? notes = null;
-                    if (!string.IsNullOrWhiteSpace(item.Notes))
-                    {
-                        notes = item.Notes.Trim();
-                        if (notes.Length > 500)
-                        {
-                            notes = notes[..500];
-                        }
-                    }
-
                     if (item.CategoryId.HasValue)
                     {
                         categorizedCount++;
@@ -365,11 +327,11 @@ public class VisaEnrichmentService(
                         UserId = userId,
                         Date = item.Date,
                         Amount = item.Amount,
-                        Description = desc,
+                        Description = ImportText.Description(item.Description),
                         Type = item.Type,
                         CategoryId = item.CategoryId,
                         SubcategoryId = item.SubcategoryId,
-                        Notes = notes,
+                        Notes = ImportText.Notes(item.Notes),
                         CreatedAtUtc = utcNow
                     });
                 }

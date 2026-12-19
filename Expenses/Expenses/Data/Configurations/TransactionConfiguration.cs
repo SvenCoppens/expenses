@@ -7,6 +7,9 @@ namespace Expenses.Data.Configurations;
 
 public class TransactionConfiguration : IEntityTypeConfiguration<Transaction>
 {
+    public const int MaxDescriptionLength = 250;
+    public const int MaxNotesLength = 1000;
+
     public void Configure(EntityTypeBuilder<Transaction> builder)
     {
         builder.ToTable("Transactions");
@@ -22,10 +25,10 @@ public class TransactionConfiguration : IEntityTypeConfiguration<Transaction>
 
         builder.Property(t => t.Description)
             .IsRequired()
-            .HasMaxLength(250);
+            .HasMaxLength(MaxDescriptionLength);
 
         builder.Property(t => t.Notes)
-            .HasMaxLength(1000);
+            .HasMaxLength(MaxNotesLength);
 
         builder.Property(t => t.Type)
             .IsRequired();

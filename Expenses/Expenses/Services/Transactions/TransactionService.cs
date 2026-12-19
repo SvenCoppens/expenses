@@ -3,6 +3,7 @@ using Expenses.Data;
 using Expenses.Models.DTOs;
 using Expenses.Models.Entities;
 using Expenses.Models.Enums;
+using Expenses.Services.Categories;
 using Expenses.Services.TransactionGroups;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -183,45 +184,18 @@ public class TransactionService(
             return Result<TransactionDto>.Failure("Notes cannot exceed 1000 characters.", "MAX_LENGTH_EXCEEDED");
         }
 
-        if (request.SubcategoryId.HasValue && !request.CategoryId.HasValue)
-        {
-            return Result<TransactionDto>.Failure("Subcategory cannot be specified without a parent category.", "INVALID_CATEGORY_HIERARCHY");
-        }
-
         try
         {
             await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
 
-            Category? category = null;
-            if (request.CategoryId.HasValue)
+            var assignment = await CategoryAssignmentValidator.ValidateAsync(
+                context, userId, request.CategoryId, request.SubcategoryId, cancellationToken);
+            if (!assignment.IsSuccess)
             {
-                category = await context.Categories
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(c => c.Id == request.CategoryId.Value && c.UserId == userId, cancellationToken);
-
-                if (category is null)
-                {
-                    return Result<TransactionDto>.Failure("Category not found.", "CATEGORY_NOT_FOUND");
-                }
+                return Result<TransactionDto>.Failure(assignment.ErrorMessage!, assignment.ErrorCode);
             }
 
-            Category? subcategory = null;
-            if (request.SubcategoryId.HasValue)
-            {
-                subcategory = await context.Categories
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(c => c.Id == request.SubcategoryId.Value && c.UserId == userId, cancellationToken);
-
-                if (subcategory is null)
-                {
-                    return Result<TransactionDto>.Failure("Subcategory not found.", "SUBCATEGORY_NOT_FOUND");
-                }
-
-                if (subcategory.ParentCategoryId != request.CategoryId!.Value)
-                {
-                    return Result<TransactionDto>.Failure("Subcategory does not belong to the specified parent category.", "INVALID_SUBCATEGORY");
-                }
-            }
+            var (category, subcategory) = assignment.Value!;
 
             var transaction = new Transaction
             {
@@ -313,11 +287,6 @@ public class TransactionService(
             return Result<TransactionDto>.Failure("Notes cannot exceed 1000 characters.", "MAX_LENGTH_EXCEEDED");
         }
 
-        if (request.SubcategoryId.HasValue && !request.CategoryId.HasValue)
-        {
-            return Result<TransactionDto>.Failure("Subcategory cannot be specified without a parent category.", "INVALID_CATEGORY_HIERARCHY");
-        }
-
         try
         {
             await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
@@ -339,36 +308,14 @@ public class TransactionService(
                     "TRANSACTION_GROUP_MEMBER_TYPE");
             }
 
-            Category? category = null;
-            if (request.CategoryId.HasValue)
+            var assignment = await CategoryAssignmentValidator.ValidateAsync(
+                context, userId, request.CategoryId, request.SubcategoryId, cancellationToken);
+            if (!assignment.IsSuccess)
             {
-                category = await context.Categories
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(c => c.Id == request.CategoryId.Value && c.UserId == userId, cancellationToken);
-
-                if (category is null)
-                {
-                    return Result<TransactionDto>.Failure("Category not found.", "CATEGORY_NOT_FOUND");
-                }
+                return Result<TransactionDto>.Failure(assignment.ErrorMessage!, assignment.ErrorCode);
             }
 
-            Category? subcategory = null;
-            if (request.SubcategoryId.HasValue)
-            {
-                subcategory = await context.Categories
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(c => c.Id == request.SubcategoryId.Value && c.UserId == userId, cancellationToken);
-
-                if (subcategory is null)
-                {
-                    return Result<TransactionDto>.Failure("Subcategory not found.", "SUBCATEGORY_NOT_FOUND");
-                }
-
-                if (subcategory.ParentCategoryId != request.CategoryId!.Value)
-                {
-                    return Result<TransactionDto>.Failure("Subcategory does not belong to the specified parent category.", "INVALID_SUBCATEGORY");
-                }
-            }
+            var (category, subcategory) = assignment.Value!;
 
             transaction.Date = request.Date;
             transaction.Amount = request.Amount;

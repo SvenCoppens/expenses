@@ -13,7 +13,7 @@ namespace Expenses.Tests.Components;
 
 public sealed class CategoryRulesPageTests : BunitTestContext
 {
-    private static readonly CategoryDto Food = new(Guid.NewGuid(), "Food", null, null, null, 1, []);
+    private static readonly CategoryDto Food = TestData.Category("Food");
 
     private static CategoryRuleDto Rule(string name, params RuleCondition[] conditions) =>
         new(Guid.NewGuid(), name, 1, true, conditions, null, null, null, Food.Id, Food.Name, null, null);

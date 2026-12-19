@@ -74,26 +74,7 @@ public class PayPalEnrichmentService(
                     t.Subcategory != null ? t.Subcategory.Name : null))
                 .ToListAsync(cancellationToken);
 
-            var rules = await context.CategoryRules
-                .AsNoTracking()
-                .Where(r => r.UserId == userId && r.IsEnabled)
-                .OrderBy(r => r.Priority)
-                .ThenBy(r => r.CreatedAtUtc)
-                .Select(r => new CategoryRuleDto(
-                    r.Id,
-                    r.Name,
-                    r.Priority,
-                    r.IsEnabled,
-                    r.Conditions,
-                    r.TransactionTypeFilter,
-                    r.MinAmount,
-                    r.MaxAmount,
-                    r.CategoryId,
-                    r.Category != null ? r.Category.Name : string.Empty,
-                    r.SubcategoryId,
-                    r.Subcategory != null ? r.Subcategory.Name : null,
-                    r.MarkAsRefund))
-                .ToListAsync(cancellationToken);
+            var rules = await CategoryRuleQueries.LoadEnabledAsync(context, userId, cancellationToken);
 
             // Build all eligible (tx, activity, dateDiff) pairs and greedily match 1-to-1 by closest date
             List<(CandidateTx Tx, ParsedPayPalActivity Activity, int DateDiff)> pairs = [];
@@ -249,14 +230,12 @@ public class PayPalEnrichmentService(
 
                 if (!string.IsNullOrWhiteSpace(item.NewDescription))
                 {
-                    var desc = item.NewDescription.Trim();
-                    tx.Description = desc.Length > 250 ? desc[..250] : desc;
+                    tx.Description = ImportText.Description(item.NewDescription);
                 }
 
                 if (!string.IsNullOrWhiteSpace(item.NewNotes))
                 {
-                    var notes = item.NewNotes.Trim();
-                    tx.Notes = notes.Length > 1000 ? notes[..1000] : notes;
+                    tx.Notes = ImportText.Notes(item.NewNotes);
                 }
 
                 if (item.NewCategoryId.HasValue)
@@ -295,8 +274,7 @@ public class PayPalEnrichmentService(
 
     private static string BuildEnrichedDescription(string currentDescription, string merchantName)
     {
-        var enriched = $"PayPal - {merchantName.Trim()}";
-        return enriched.Length > 250 ? enriched[..250] : enriched;
+        return ImportText.Description($"PayPal - {merchantName.Trim()}");
     }
 
     private static string? BuildEnrichedNotes(string currentDescription, string? currentNotes, ParsedPayPalActivity activity)
@@ -332,8 +310,7 @@ public class PayPalEnrichmentService(
             return null;
         }
 
-        var combined = string.Join(" | ", parts);
-        return combined.Length > 1000 ? combined[..1000] : combined;
+        return ImportText.Notes(string.Join(" | ", parts));
     }
 
     private sealed record CandidateTx(

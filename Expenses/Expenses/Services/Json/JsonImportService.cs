@@ -4,7 +4,6 @@ using Expenses.Data;
 using Expenses.Models.DTOs;
 using Expenses.Models.Entities;
 using Expenses.Models.Enums;
-using Expenses.Services.Categories;
 using Expenses.Services.Rules;
 using Expenses.Services.TransactionGroups;
 using Microsoft.EntityFrameworkCore;
@@ -60,49 +59,12 @@ public class JsonImportService(
         {
             await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
 
-            var existingCategories = await context.Categories
-                .AsNoTracking()
-                .Where(c => c.UserId == userId && c.ParentCategoryId == null)
-                .Select(c => c.Name)
-                .ToListAsync(cancellationToken);
+            var rules = await CategoryRuleQueries.LoadEnabledAsync(context, userId, cancellationToken);
 
-            var existingCategorySet = new HashSet<string>(existingCategories, StringComparer.OrdinalIgnoreCase);
-
-            var rules = await context.CategoryRules
-                .AsNoTracking()
-                .Where(r => r.UserId == userId && r.IsEnabled)
-                .OrderBy(r => r.Priority)
-                .ThenBy(r => r.CreatedAtUtc)
-                .Select(r => new CategoryRuleDto(
-                    r.Id,
-                    r.Name,
-                    r.Priority,
-                    r.IsEnabled,
-                    r.Conditions,
-                    r.TransactionTypeFilter,
-                    r.MinAmount,
-                    r.MaxAmount,
-                    r.CategoryId,
-                    r.Category != null ? r.Category.Name : string.Empty,
-                    r.SubcategoryId,
-                    r.Subcategory != null ? r.Subcategory.Name : null,
-                    r.MarkAsRefund))
-                .ToListAsync(cancellationToken);
-
-            var minDate = parsed.Transactions.Min(t => t.Date).AddDays(-1);
-            var maxDate = parsed.Transactions.Max(t => t.Date).AddDays(1);
-
-            var candidateTransactions = await context.Transactions
-                .AsNoTracking()
-                .Where(t => t.UserId == userId && t.Date >= minDate && t.Date <= maxDate)
-                .Select(t => new DuplicateCandidate(t.Date, t.Amount, t.Description))
-                .ToListAsync(cancellationToken);
-
-            var duplicateDetector = new ImportDuplicateDetector(candidateTransactions);
+            var duplicateDetector = await ImportDuplicateDetector.LoadAsync(
+                context, userId, parsed.Transactions.Select(t => t.Date).ToList(), cancellationToken);
 
             List<JsonStagedRow> stagedRows = new(parsed.Transactions.Count);
-            List<string> categoriesToCreate = [];
-            var seenNewCategories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var rawTx in parsed.Transactions)
             {
@@ -127,28 +89,20 @@ public class JsonImportService(
                     }
                 }
 
-                if (!string.IsNullOrWhiteSpace(tx.CategoryName) &&
-                    !existingCategorySet.Contains(tx.CategoryName) &&
-                    seenNewCategories.Add(tx.CategoryName))
-                {
-                    categoriesToCreate.Add(tx.CategoryName);
-                }
-
                 var match = duplicateDetector.FindMatch(tx.Date, tx.Amount, tx.Description);
-
-                var isDuplicate = match is not null;
-                var reason = match is not null
-                    ? $"Matches existing transaction on {match.Date:yyyy-MM-dd} ({match.Description}, €{match.Amount:N2})"
-                    : null;
 
                 stagedRows.Add(new JsonStagedRow(
                     StagingId: Guid.NewGuid(),
                     Transaction: tx,
-                    IsDuplicate: isDuplicate,
-                    DuplicateReason: reason,
-                    SelectedByDefault: !isDuplicate,
+                    IsDuplicate: match is not null,
+                    DuplicateReason: match is not null ? ImportDuplicateDetector.DescribeMatch(match) : null,
+                    SelectedByDefault: match is null,
                     MatchedRuleName: matchedRuleName));
             }
+
+            // After the rules ran: a rule can name a category the file doesn't.
+            var categoriesToCreate = await ImportCategoryResolver.FindNewMainCategoryNamesAsync(
+                context, userId, stagedRows.Select(r => r.Transaction.CategoryName), cancellationToken);
 
             logger.LogInformation(
                 "Previewed JSON import for user {UserId}: {Total} rows, {Duplicates} suspected duplicates, {NewCategories} new categories",
@@ -189,86 +143,7 @@ public class JsonImportService(
             await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
             await using var dbTransaction = await context.Database.BeginTransactionAsync(cancellationToken);
 
-            var existingCategories = await context.Categories
-                .Where(c => c.UserId == userId)
-                .ToListAsync(cancellationToken);
-
-            var parentMap = existingCategories
-                .Where(c => c.ParentCategoryId == null)
-                .GroupBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
-
-            var subMap = existingCategories
-                .Where(c => c.ParentCategoryId.HasValue)
-                .GroupBy(c => (c.ParentCategoryId!.Value, c.Name.ToLowerInvariant()))
-                .ToDictionary(g => g.Key, g => g.First());
-
-            var nextDisplayOrder = existingCategories
-                .Where(c => c.ParentCategoryId == null)
-                .Select(c => c.DisplayOrder)
-                .DefaultIfEmpty(0)
-                .Max() + 1;
-
-            var createdCategoriesCount = 0;
-            List<Category> newCategories = [];
-
-            foreach (var row in selectedTransactions)
-            {
-                if (string.IsNullOrWhiteSpace(row.CategoryName))
-                {
-                    continue;
-                }
-
-                var catName = row.CategoryName.Trim();
-                if (catName.Length > 100)
-                {
-                    catName = catName[..100];
-                }
-
-                if (!parentMap.TryGetValue(catName, out var parentCategory))
-                {
-                    parentCategory = new Category
-                    {
-                        UserId = userId,
-                        Name = catName,
-                        ParentCategoryId = null,
-                        DisplayOrder = nextDisplayOrder++,
-                        Necessity = SpendingNecessityResolver.Default
-                    };
-                    parentMap[catName] = parentCategory;
-                    newCategories.Add(parentCategory);
-                    createdCategoriesCount++;
-                }
-
-                if (!string.IsNullOrWhiteSpace(row.SubcategoryName))
-                {
-                    var subName = row.SubcategoryName.Trim();
-                    if (subName.Length > 100)
-                    {
-                        subName = subName[..100];
-                    }
-
-                    var subKey = (parentCategory.Id, subName.ToLowerInvariant());
-                    if (!subMap.ContainsKey(subKey))
-                    {
-                        var subCategory = new Category
-                        {
-                            UserId = userId,
-                            Name = subName,
-                            ParentCategoryId = parentCategory.Id,
-                            DisplayOrder = 1
-                        };
-                        subMap[subKey] = subCategory;
-                        newCategories.Add(subCategory);
-                        createdCategoriesCount++;
-                    }
-                }
-            }
-
-            if (newCategories.Count > 0)
-            {
-                await context.Categories.AddRangeAsync(newCategories, cancellationToken);
-            }
+            var categories = await ImportCategoryResolver.LoadAsync(context, userId, cancellationToken);
 
             // Only expenses and refunds can be in a transaction group; other rows import without one.
             var (transactionGroups, _) = await TransactionGroupImportResolver.ResolveAsync(
@@ -290,47 +165,18 @@ public class JsonImportService(
                     continue;
                 }
 
-                Guid? categoryId = null;
-                Guid? subcategoryId = null;
-
-                if (!string.IsNullOrWhiteSpace(row.CategoryName) &&
-                    parentMap.TryGetValue(row.CategoryName.Trim(), out var parent))
-                {
-                    categoryId = parent.Id;
-
-                    if (!string.IsNullOrWhiteSpace(row.SubcategoryName) &&
-                        subMap.TryGetValue((parent.Id, row.SubcategoryName.Trim().ToLowerInvariant()), out var sub))
-                    {
-                        subcategoryId = sub.Id;
-                    }
-                }
-
-                var desc = row.Description.Trim();
-                if (desc.Length > 250)
-                {
-                    desc = desc[..250];
-                }
-
-                string? notes = null;
-                if (!string.IsNullOrWhiteSpace(row.Notes))
-                {
-                    notes = row.Notes.Trim();
-                    if (notes.Length > 500)
-                    {
-                        notes = notes[..500];
-                    }
-                }
+                var (categoryId, subcategoryId) = categories.Resolve(row.CategoryName, row.SubcategoryName);
 
                 entities.Add(new Transaction
                 {
                     UserId = userId,
                     Date = row.Date,
                     Amount = row.Amount,
-                    Description = desc,
+                    Description = ImportText.Description(row.Description),
                     Type = row.Type,
                     CategoryId = categoryId,
                     SubcategoryId = subcategoryId,
-                    Notes = notes,
+                    Notes = ImportText.Notes(row.Notes),
                     PaymentMethod = Enum.IsDefined(row.PaymentMethod) ? row.PaymentMethod : PaymentMethod.Bank,
                     TransactionGroup = TransactionGroupImportResolver.Find(transactionGroups, row.Type, row.TransactionGroupName),
                     CreatedAtUtc = utcNow
@@ -350,12 +196,12 @@ public class JsonImportService(
 
             logger.LogInformation(
                 "Committed JSON import for user {UserId}: {ImportedCount} transactions imported, {CreatedCategoriesCount} categories created",
-                userId, entities.Count, createdCategoriesCount);
+                userId, entities.Count, categories.CreatedCount);
 
             return Result<JsonImportResult>.Success(new JsonImportResult(
                 entities.Count,
                 skippedCount,
-                createdCategoriesCount));
+                categories.CreatedCount));
         }
         catch (Exception ex)
         {

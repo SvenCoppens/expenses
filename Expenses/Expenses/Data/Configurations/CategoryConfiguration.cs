@@ -6,6 +6,8 @@ namespace Expenses.Data.Configurations;
 
 public class CategoryConfiguration : IEntityTypeConfiguration<Category>
 {
+    public const int MaxNameLength = 100;
+
     public void Configure(EntityTypeBuilder<Category> builder)
     {
         builder.ToTable("Categories");
@@ -17,7 +19,7 @@ public class CategoryConfiguration : IEntityTypeConfiguration<Category>
 
         builder.Property(c => c.Name)
             .IsRequired()
-            .HasMaxLength(100);
+            .HasMaxLength(MaxNameLength);
 
         builder.Property(c => c.ColorCode)
             .HasMaxLength(7);

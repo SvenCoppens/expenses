@@ -1,6 +1,6 @@
 # Feature: Multi-Condition Category Rules - Architecture Plan
 
-Status: **Implemented, not yet verified** (spec agreed and implemented 2026-12-19; build, tests and the migration on the real database still to run)
+Status: **Done** (spec agreed and implemented 2026-12-19; build and tests green, app confirmed running by the user)
 
 Decisions taken with the user:
 1. A rule holds a **list of conditions** instead of one `Pattern`. Each condition has its own field, match type and pattern, and is either an **include** or an **exclude** condition. Example: Description contains "Bcmc" **or** Description contains "Bancontact", **and not** Notes contains "terugbetaling".

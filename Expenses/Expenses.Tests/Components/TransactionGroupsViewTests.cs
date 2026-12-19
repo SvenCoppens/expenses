@@ -19,9 +19,7 @@ public sealed class TransactionGroupsViewTests : BunitTestContext
     private static readonly TransactionDto Hotel = Member("Hotel", new DateOnly(2026, 5, 2), 400m, TransactionType.Expense);
     private static readonly TransactionDto Tapas = Member("Tapas", new DateOnly(2026, 5, 1), 120m, TransactionType.Expense);
     private static readonly TransactionDto Payback = Member("Payback", new DateOnly(2026, 5, 3), 60m, TransactionType.Refund);
-    private static readonly TransactionDto Lunch = new(
-        Guid.NewGuid(), new DateOnly(2026, 5, 4), 9m, "Lunch", TransactionType.Expense,
-        null, null, null, null, null, DateTime.UtcNow);
+    private static readonly TransactionDto Lunch = TestData.Transaction("Lunch", 9m, new DateOnly(2026, 5, 4));
 
     private static readonly TransactionGroupDto Barcelona = new(
         Id: GroupId,
@@ -41,8 +39,7 @@ public sealed class TransactionGroupsViewTests : BunitTestContext
         Members: [Hotel, Tapas, Payback]);
 
     private static TransactionDto Member(string description, DateOnly date, decimal amount, TransactionType type) =>
-        new(Guid.NewGuid(), date, amount, description, type, null, null, null, null, null, DateTime.UtcNow,
-            TransactionGroupId: GroupId, TransactionGroupName: "Barcelona");
+        TestData.Transaction(description, amount, date, type) with { TransactionGroupId = GroupId, TransactionGroupName = "Barcelona" };
 
     public TransactionGroupsViewTests()
     {
@@ -148,9 +145,7 @@ public sealed class TransactionGroupsViewTests : BunitTestContext
     [Fact]
     public void Transactions_AddSelectedIncomeToTransactionGroup_AsksToConvertBeforeAdding()
     {
-        var income = new TransactionDto(
-            Guid.NewGuid(), new DateOnly(2026, 5, 5), 30m, "Tikkie", TransactionType.Income,
-            null, null, null, null, null, DateTime.UtcNow);
+        var income = TestData.Transaction("Tikkie", 30m, new DateOnly(2026, 5, 5), TransactionType.Income);
         ReturnTransactions(income);
         MockTransactionGroupService
             .AddTransactionsAsync(DefaultUserId, GroupId, Arg.Any<IReadOnlyList<Guid>>(), true, Arg.Any<CancellationToken>())

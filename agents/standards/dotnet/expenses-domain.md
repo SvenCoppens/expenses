@@ -1,95 +1,86 @@
-# Expense Domain Standards: Ingestion, Deduplication & Taxonomy
+# Expense Domain: Transactions, Imports, Duplicates & Categories
 
-## 1. Multi-Modal Ingestion Pipeline
+This describes what the code does today. When you change one of these rules, update this file in the same change.
 
-The application processes transaction records from three distinct ingestion channels into a unified `NormalizedTransactionDto`.
+## 1. Transactions
 
-```text
-┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
-│ Screenshot / OCR│    │  Bank API JSON  │    │  CSV Statement  │
-└────────┬────────┘    └────────┬────────┘    └────────┬────────┘
-         │                      │                      │
-         ▼                      ▼                      ▼
-┌───────────────────────────────────────────────────────────────┐
-│               Unified NormalizedTransactionDto                │
-│ (Date, Amount, Currency, Merchant, RawText, Source, ExternalId)│
-└───────────────────────────────┬───────────────────────────────┘
-                                │
-                                ▼
-┌───────────────────────────────────────────────────────────────┐
-│                     Deduplication Engine                      │
-│            • SHA256 Exact Fingerprint Matching                │
-│            • Time Window (+/- 3 days) + Fuzzy Merchant Match  │
-└───────────────────────────────┬───────────────────────────────┘
-                                │
-                                ▼
-┌───────────────────────────────────────────────────────────────┐
-│                   Category Assignment Engine                  │
-│            • Rule Evaluation (Regex & Keyword Match)          │
-│            • Fallback to Parent or "Uncategorized"            │
-└───────────────────────────────────────────────────────────────┘
-```
+A `Transaction` belongs to one user and has a `Date` (`DateOnly`), a **positive** `Amount` (`decimal`, > 0 and ≤ 1,000,000,000), a `Description` (max 250), optional `Notes` (max 1000), a `Type`, a `PaymentMethod`, an optional category + subcategory and an optional `TransactionGroupId`.
 
-### 1.1 Ingestion Sources
+The direction of money is in `Type`, never in the sign of `Amount`:
 
-1. **Screenshots / Receipt Images**:
-   - Accepts image streams (`.png`, `.jpg`, `.jpeg`, `.webp`).
-   - Extracts structured transaction fields: Date, Total Amount, Currency code, Merchant Name, Line items (if present), and OCR confidence score.
-   - Retains original image reference or thumbnail for user verification during review.
+| Type | Meaning | Effect on spending |
+|---|---|---|
+| `Expense` | Money spent | Adds to its category |
+| `Refund` | Money paid back for an earlier expense (shared costs, returns, insurance) | Subtracts from its category; not income |
+| `Income` | Salary and other earnings | None |
+| `Transfer` | Moving money between own accounts (savings, card settlements) | None |
 
-2. **Bank API JSON**:
-   - Ingests structured JSON payloads from banking APIs (e.g., Open Banking / Plaid / PSD2 formats).
-   - Normalizes external identifiers (`TransactionId`, `AccountId`), timestamps, pending vs settled statuses, and native bank category hints.
+Always build spending totals with `TransactionType.SpendAmount(amount)` / `AffectsSpending()`; never sum `Amount` by hand. Enum values are stored as integers: never renumber.
 
-3. **CSV Bank Statements**:
-   - Supports variable delimiters (`,`, `;`, `\t`).
-   - Flexible column mapping with auto-detection for common banking export headers (e.g., `Date`, `Amount`, `Description`, `Payee`, `Debit`, `Credit`, `Balance`).
-   - Culture-aware parsing for numbers (`1.234,56` vs `1,234.56`) and date formats (`DD/MM/YYYY` vs `YYYY-MM-DD`).
+`PaymentMethod` (`Bank`, `MealVouchers`, `MobilityBudget`, `Cash`) says how it was paid, independent of the category.
 
 ---
 
-## 2. Deduplication Engine & Matching Algorithms
+## 2. Imports & Enrichment
 
-### 2.1 Matching Strategies
+Every source is parse → preview (writes nothing) → confirm/apply (one save). See `@agents/standards/global/development.md` section 3 for the code pattern.
 
-1. **Exact Fingerprint Match**:
-   - Generates a deterministic hash for each transaction:
-     ```text
-     Fingerprint = SHA256(UserId + ISO_Date + FormattedAmount + NormalizedMerchant)
-     ```
-   - If an existing transaction has the identical fingerprint, it is flagged as `ExactDuplicate`.
+| Source | Folder | What it does |
+|---|---|---|
+| CSV bank statement | `Services/Csv` | Adds transactions. Delimiter is auto-detected. Two layouts: standard columns (`Date, Amount, Description, Category, Subcategory, TransactionType`) or a side-by-side "Expenses / Income" sheet. Dates `dd/MM/yyyy`, `dd-MM-yyyy`, `yyyy-MM-dd`, `dd/MM/yy`; `1.234,56` and `1,234.56` amounts; the sign is dropped (the layout or `TransactionType` column gives the direction). Rules are not applied. |
+| Bank JSON | `Services/Json` | Adds transactions from a bank JSON export and applies the user's rules to them. |
+| PayPal activity | `Services/PayPal` | Doesn't add rows. Matches existing bank transactions whose description mentions PayPal (same type and amount, bank date 3 days before to 10 days after the PayPal date, closest pair first, 1-to-1), then proposes the real merchant as description/notes and a rule-based category. By default only uncategorized transactions are re-categorized. |
+| Visa statement | `Services/Visa` | Adds the individual card purchases of each monthly statement and finds the bank payment that settled that month (exact amount, within the month + 25 days). That settlement is proposed to become a `Transfer`, so the purchases aren't counted twice. |
 
-2. **Fuzzy Window Match**:
-   - Evaluates whether another transaction exists where:
-     - Absolute amount matches exactly (`Math.Abs(t1.Amount - t2.Amount) < 0.001m`).
-     - Transaction date is within a +/- 3 day window (accounting for weekend clearing delays and bank posting lags).
-     - Normalized merchant name has a string similarity score >= 0.8 (Levenshtein distance or token similarity, e.g., `"Amazon EU SARL"` vs `"Amazon.com"`).
-   - Flagged as `PotentialDuplicate` with candidate reference for side-by-side user review.
-
-### 2.2 Deduplication Statuses & Actions
-- `Unique`: No duplicate found. Ready for immediate import.
-- `PotentialDuplicate`: Requires user confirmation in the UI.
-- `ExactDuplicate`: Default to skipped, with option for user override.
-- User actions in Blazor UI: **Import as New**, **Merge/Link with Existing**, or **Dismiss/Skip**.
+Imported text is trimmed and truncated with `ImportText`; categories named in a file are found or created (case-insensitive, trimmed) with `ImportCategoryResolver`; groups with `TransactionGroupImportResolver`.
 
 ---
 
-## 3. Extensible Category Hierarchy
+## 3. Duplicate Detection (on import)
 
-### 3.1 Two-Tier Hierarchical Model
-- **Categories** support parent-child relationships (`ParentCategoryId` nullable foreign key).
-- Parent categories represent broad spending sectors (e.g. `Housing`, `Food & Dining`, `Transportation`, `Health`, `Entertainment`, `Income`).
-- Subcategories represent specific granular allocations (e.g. `Food & Dining` -> `Groceries`, `Restaurants`, `Coffee`, `Delivery`).
+`ImportDuplicateDetector` flags an imported row as a duplicate of an existing transaction of the same user when all of these hold:
 
-### 3.2 Dual Extensibility (Developer & User)
-- **System Default Categories**: Seeded in database, flagged with `IsSystemDefault = true`. Cannot be deleted by user, but can be customized or hidden.
-- **User-Defined Categories**: Users can dynamically create, rename, re-parent, color-code, and archive custom categories through the Blazor interface.
-- **Developer Extension**: New default categories and seeded rules can be added via seed scripts and EF Core migrations.
+1. **Same amount**, exactly.
+2. **Date within ±`WindowDays`** (currently **1 day**), the only place this window is defined.
+3. **Similar description**, any of:
+   - equal ignoring case;
+   - after normalising (letters and digits only, upper case), the shorter text (≥ 3 characters) is contained in the longer one;
+   - they share one meaningful token: a word of ≥ 4 characters that is not a generic bank word (`BCMC`, `SEPA`, `VISA`, `BANCONTACT`, `PAYMENT`, `BETALING`, `PAYCONIQ`, ...).
 
-### 3.3 Rule-Based Auto-Categorization
-- Each category can have associated `CategoryRule` entities.
-- **Rule Criteria**:
-  - `Pattern`: Substring or regular expression (e.g., `*uber*`, `*lyft*`, `*starbucks*`).
-  - `MatchField`: Target property (`MerchantName`, `RawDescription`, `Notes`).
-  - `Priority`: Integer priority ordering for conflict resolution.
-- **Auto-Learning Mechanism**: When a user manually changes or assigns a category to an uncategorized transaction, the system prompts the user: *"Always assign future transactions from '[Merchant]' to '[Category]'?"* to automatically create a rule.
+Flagged rows appear in the preview with a reason (`DescribeMatch`) and are **unselected by default**; the user can still import them. There is no hashing or fingerprint, no merge/link action, and rows inside the same file are not compared with each other.
+
+---
+
+## 4. Categories
+
+- **Per user, two levels.** A main category has `ParentCategoryId = null`; a subcategory points at its main category. No deeper nesting and no seeded system categories: users create them, or imports create them from names in the file.
+- **Assignment rule.** A transaction, rule or group override has a main category and optionally one of its subcategories, never a subcategory in the main-category slot. `CategoryAssignmentValidator` is the only place that checks this.
+- **Essential vs discretionary.** A main category always has a `Necessity`; a subcategory's `null` means "inherit". `SpendingNecessityResolver` resolves it (uncategorized = discretionary).
+- **Colour.** `CategoryColorResolver`: the configured colour, otherwise a stable fallback from the name.
+- **Moving** (`CategoryTransferService`) carries the transactions and rules that use the category along. **Deleting** a category in use asks first, then uncategorizes its transactions and deletes its rules (`CategoryService.DeleteCategoryAndUncategorizeAsync`).
+
+---
+
+## 5. Category Rules (auto-categorization)
+
+A `CategoryRule` assigns a category (and optional subcategory) to matching transactions:
+
+- **Conditions** (stored as JSON): each has a field (`Description`, `Recipient`, `Notes`, `AnyText`), a match type (`Contains`, `Equals`, `StartsWith`, `Regex`) and a pattern. A rule matches when **any include** condition matches and **no exclude** condition matches. Matching ignores case and collapses whitespace; regex has a 100 ms timeout.
+- **Filters**: optional transaction type, min and max amount.
+- **Order**: lowest `Priority` first, then oldest; the first matching enabled rule wins (`CategoryRuleEvaluator`).
+- **`MarkAsRefund`**: a matching `Income` transaction becomes a `Refund`.
+- **When rules run**: on JSON import, PayPal and Visa enrichment, and on demand via "Apply to existing transactions" on the Rules page. CSV import does not run rules yet (planned in `agents/specs/feature-csv-import-category-rules.md`). There is no automatic "create a rule from this edit" prompt.
+
+`Recipient` is only filled during JSON import (the bank's counterparty) and PayPal enrichment (the merchant); it isn't stored on the transaction. So in Visa enrichment and "Apply to existing", `Recipient` conditions (include or exclude) never match.
+
+---
+
+## 6. Transaction Groups
+
+A `TransactionGroup` links related expenses and refunds (an evening out, a trip) so they can be shown as one item. A transaction is in at most one group; a group without members is deleted (`TransactionGroupCleanup`). Nothing about the amount is stored; `TransactionGroupCalculator` derives:
+
+- **Net**: expenses minus refunds.
+- **Date**: the earliest expense (the earliest member when there are only refunds).
+- **Category**: the group's override when set, otherwise the category of its largest categorized expense.
+
+Pages that show spending offer a "Transaction groups | Items" switch; `SpendingEntryBuilder` applies it, so the dashboard and Insights count groups the same way.

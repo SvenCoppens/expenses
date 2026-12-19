@@ -34,41 +34,11 @@ public sealed class CategoriesPageTests : BunitTestContext
     public void Categories_WhenCategoriesExist_RendersParentCategoriesAndNestedSubcategoriesWithColorSwatchesAndDisplayNames()
     {
         // Arrange
-        var subcategory1 = new CategoryDto(
-            Id: Guid.NewGuid(),
-            Name: "Groceries",
-            ParentCategoryId: null,
-            ColorCode: "#10B981",
-            Icon: null,
-            DisplayOrder: 1,
-            Subcategories: []);
-
-        var subcategory2 = new CategoryDto(
-            Id: Guid.NewGuid(),
-            Name: "Restaurants",
-            ParentCategoryId: null,
-            ColorCode: "#34D399",
-            Icon: null,
-            DisplayOrder: 2,
-            Subcategories: []);
-
-        var parent1 = new CategoryDto(
-            Id: Guid.NewGuid(),
-            Name: "Food & Dining",
-            ParentCategoryId: null,
-            ColorCode: "#059669",
-            Icon: "bi-basket",
-            DisplayOrder: 1,
-            Subcategories: [subcategory1, subcategory2]);
-
-        var parent2 = new CategoryDto(
-            Id: Guid.NewGuid(),
-            Name: "Housing",
-            ParentCategoryId: null,
-            ColorCode: "#3B82F6",
-            Icon: "bi-house",
-            DisplayOrder: 2,
-            Subcategories: []);
+        var subcategory1 = TestData.Category("Groceries", color: "#10B981");
+        var subcategory2 = TestData.Category("Restaurants", color: "#34D399", displayOrder: 2);
+        var parent1 = TestData.Category("Food & Dining", color: "#059669", icon: "bi-basket",
+            subcategories: [subcategory1, subcategory2]);
+        var parent2 = TestData.Category("Housing", color: "#3B82F6", icon: "bi-house", displayOrder: 2);
 
         MockCategoryService.GetCategoriesAsync(DefaultUserId, Arg.Any<CancellationToken>())
             .Returns(Result<IReadOnlyList<CategoryDto>>.Success([parent1, parent2]));
@@ -130,14 +100,7 @@ public sealed class CategoriesPageTests : BunitTestContext
     {
         // Arrange
         var parentId = Guid.NewGuid();
-        var parent = new CategoryDto(
-            Id: parentId,
-            Name: "Utilities",
-            ParentCategoryId: null,
-            ColorCode: "#3B82F6",
-            Icon: null,
-            DisplayOrder: 1,
-            Subcategories: []);
+        var parent = TestData.Category("Utilities", id: parentId, color: "#3B82F6");
 
         MockCategoryService.GetCategoriesAsync(DefaultUserId, Arg.Any<CancellationToken>())
             .Returns(Result<IReadOnlyList<CategoryDto>>.Success([parent]));
@@ -165,14 +128,7 @@ public sealed class CategoriesPageTests : BunitTestContext
     {
         // Arrange
         var categoryId = Guid.NewGuid();
-        var category = new CategoryDto(
-            Id: categoryId,
-            Name: "CASH",
-            ParentCategoryId: null,
-            ColorCode: "#EF4444",
-            Icon: null,
-            DisplayOrder: 1,
-            Subcategories: []);
+        var category = TestData.Category("CASH", id: categoryId, color: "#EF4444");
 
         MockCategoryService.GetCategoriesAsync(DefaultUserId, Arg.Any<CancellationToken>())
             .Returns(Result<IReadOnlyList<CategoryDto>>.Success([category]));
@@ -208,7 +164,7 @@ public sealed class CategoriesPageTests : BunitTestContext
     {
         // Arrange
         var categoryId = Guid.NewGuid();
-        var category = new CategoryDto(categoryId, "CASH", null, "#EF4444", null, 1, []);
+        var category = TestData.Category("CASH", id: categoryId, color: "#EF4444");
         MockCategoryService.GetCategoriesAsync(DefaultUserId, Arg.Any<CancellationToken>())
             .Returns(Result<IReadOnlyList<CategoryDto>>.Success([category]));
         MockCategoryService.DeleteCategoryAsync(DefaultUserId, categoryId, Arg.Any<CancellationToken>())
@@ -233,23 +189,8 @@ public sealed class CategoriesPageTests : BunitTestContext
         var catToDeleteId = Guid.NewGuid();
         var catToKeepId = Guid.NewGuid();
 
-        var catToDelete = new CategoryDto(
-            Id: catToDeleteId,
-            Name: "Entertainment",
-            ParentCategoryId: null,
-            ColorCode: "#8B5CF6",
-            Icon: null,
-            DisplayOrder: 1,
-            Subcategories: []);
-
-        var catToKeep = new CategoryDto(
-            Id: catToKeepId,
-            Name: "Health & Fitness",
-            ParentCategoryId: null,
-            ColorCode: "#10B981",
-            Icon: null,
-            DisplayOrder: 2,
-            Subcategories: []);
+        var catToDelete = TestData.Category("Entertainment", id: catToDeleteId, color: "#8B5CF6");
+        var catToKeep = TestData.Category("Health & Fitness", id: catToKeepId, color: "#10B981", displayOrder: 2);
 
         MockCategoryService.GetCategoriesAsync(DefaultUserId, Arg.Any<CancellationToken>())
             .Returns(Result<IReadOnlyList<CategoryDto>>.Success([catToDelete, catToKeep]));
@@ -290,14 +231,7 @@ public sealed class CategoriesPageTests : BunitTestContext
     {
         // Arrange
         var categoryId = Guid.NewGuid();
-        var category = new CategoryDto(
-            Id: categoryId,
-            Name: "Bills",
-            ParentCategoryId: null,
-            ColorCode: "#EF4444",
-            Icon: null,
-            DisplayOrder: 1,
-            Subcategories: []);
+        var category = TestData.Category("Bills", id: categoryId, color: "#EF4444");
 
         MockCategoryService.GetCategoriesAsync(DefaultUserId, Arg.Any<CancellationToken>())
             .Returns(Result<IReadOnlyList<CategoryDto>>.Success([category]));
@@ -437,14 +371,7 @@ public sealed class CategoriesPageTests : BunitTestContext
         // Arrange
         var id = Guid.NewGuid();
         var parentId = Guid.NewGuid();
-        var dto = new CategoryDto(
-            Id: id,
-            Name: "Electronics",
-            ParentCategoryId: parentId,
-            ColorCode: "#6366F1",
-            Icon: "bi-laptop",
-            DisplayOrder: 3,
-            Subcategories: []);
+        var dto = TestData.Category("Electronics", id: id, parentId: parentId, color: "#6366F1", icon: "bi-laptop", displayOrder: 3);
 
         // Act
         var model = CategoryFormModel.FromDto(dto);
@@ -469,9 +396,9 @@ public sealed class CategoriesPageTests : BunitTestContext
     private (CategoryDto Food, CategoryDto Frieten, CategoryDto FastFood) ArrangeMoveScenario()
     {
         var foodId = Guid.NewGuid();
-        var frieten = new CategoryDto(Guid.NewGuid(), "Frieten", foodId, null, null, 1, []);
-        var food = new CategoryDto(foodId, "Food", null, "#059669", null, 1, [frieten]);
-        var fastFood = new CategoryDto(Guid.NewGuid(), "FastFood", null, "#F59E0B", null, 2, []);
+        var frieten = TestData.Category("Frieten", parentId: foodId);
+        var food = TestData.Category("Food", id: foodId, color: "#059669", subcategories: [frieten]);
+        var fastFood = TestData.Category("FastFood", color: "#F59E0B", displayOrder: 2);
 
         MockCategoryService.GetCategoriesAsync(DefaultUserId, Arg.Any<CancellationToken>())
             .Returns(Result<IReadOnlyList<CategoryDto>>.Success([food, fastFood]));
@@ -574,13 +501,13 @@ public sealed class CategoriesPageTests : BunitTestContext
     private (CategoryDto Housing, CategoryDto Rent, CategoryDto Furniture, CategoryDto Hobbies) ArrangeNecessityScenario()
     {
         var housingId = Guid.NewGuid();
-        var rent = new CategoryDto(Guid.NewGuid(), "Rent", housingId, null, null, 1, [], null, SpendingNecessity.Essential);
-        var furniture = new CategoryDto(Guid.NewGuid(), "Furniture", housingId, null, null, 2, [],
-            SpendingNecessity.Discretionary, SpendingNecessity.Discretionary);
-        var housing = new CategoryDto(housingId, "Housing", null, "#3B82F6", null, 1, [rent, furniture],
-            SpendingNecessity.Essential, SpendingNecessity.Essential);
-        var hobbies = new CategoryDto(Guid.NewGuid(), "Hobbies", null, "#F59E0B", null, 2, [],
-            SpendingNecessity.Discretionary, SpendingNecessity.Discretionary);
+        var rent = TestData.Category("Rent", parentId: housingId, effectiveNecessity: SpendingNecessity.Essential);
+        var furniture = TestData.Category("Furniture", parentId: housingId, displayOrder: 2,
+            necessity: SpendingNecessity.Discretionary);
+        var housing = TestData.Category("Housing", id: housingId, color: "#3B82F6", subcategories: [rent, furniture],
+            necessity: SpendingNecessity.Essential, effectiveNecessity: SpendingNecessity.Essential);
+        var hobbies = TestData.Category("Hobbies", color: "#F59E0B", displayOrder: 2,
+            necessity: SpendingNecessity.Discretionary);
 
         MockCategoryService.GetCategoriesAsync(DefaultUserId, Arg.Any<CancellationToken>())
             .Returns(Result<IReadOnlyList<CategoryDto>>.Success([housing, hobbies]));

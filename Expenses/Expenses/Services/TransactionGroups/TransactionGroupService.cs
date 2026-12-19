@@ -4,6 +4,7 @@ using Expenses.Data.Configurations;
 using Expenses.Models.DTOs;
 using Expenses.Models.Entities;
 using Expenses.Models.Enums;
+using Expenses.Services.Categories;
 using Expenses.Services.Transactions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -591,30 +592,9 @@ public class TransactionGroupService(
         Guid? subcategoryId,
         CancellationToken cancellationToken)
     {
-        if (!categoryId.HasValue)
-        {
-            return subcategoryId.HasValue
-                ? ("Subcategory cannot be specified without a parent category.", "INVALID_CATEGORY_HIERARCHY")
-                : null;
-        }
+        var assignment = await CategoryAssignmentValidator.ValidateAsync(
+            context, userId, categoryId, subcategoryId, cancellationToken);
 
-        var categoryExists = await context.Categories
-            .AnyAsync(c => c.Id == categoryId.Value && c.UserId == userId && c.ParentCategoryId == null, cancellationToken);
-        if (!categoryExists)
-        {
-            return ("Category not found.", "CATEGORY_NOT_FOUND");
-        }
-
-        if (subcategoryId.HasValue)
-        {
-            var subcategoryValid = await context.Categories
-                .AnyAsync(c => c.Id == subcategoryId.Value && c.UserId == userId && c.ParentCategoryId == categoryId.Value, cancellationToken);
-            if (!subcategoryValid)
-            {
-                return ("Subcategory does not belong to the specified parent category.", "INVALID_SUBCATEGORY");
-            }
-        }
-
-        return null;
+        return assignment.IsSuccess ? null : (assignment.ErrorMessage!, assignment.ErrorCode!);
     }
 }

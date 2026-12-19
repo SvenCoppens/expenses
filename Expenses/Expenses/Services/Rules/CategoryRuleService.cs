@@ -4,6 +4,7 @@ using Expenses.Data;
 using Expenses.Models.DTOs;
 using Expenses.Models.Entities;
 using Expenses.Models.Enums;
+using Expenses.Services.Categories;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -32,23 +33,8 @@ public class CategoryRuleService(
 
             var rules = await context.CategoryRules
                 .AsNoTracking()
-                .Where(r => r.UserId == userId)
-                .OrderBy(r => r.Priority)
-                .ThenBy(r => r.CreatedAtUtc)
-                .Select(r => new CategoryRuleDto(
-                    r.Id,
-                    r.Name,
-                    r.Priority,
-                    r.IsEnabled,
-                    r.Conditions,
-                    r.TransactionTypeFilter,
-                    r.MinAmount,
-                    r.MaxAmount,
-                    r.CategoryId,
-                    r.Category != null ? r.Category.Name : string.Empty,
-                    r.SubcategoryId,
-                    r.Subcategory != null ? r.Subcategory.Name : null,
-                    r.MarkAsRefund))
+                .ForUserInOrder(userId)
+                .SelectDtos()
                 .ToListAsync(cancellationToken);
 
             return Result<IReadOnlyList<CategoryRuleDto>>.Success(rules);
@@ -136,20 +122,10 @@ public class CategoryRuleService(
 
             logger.LogInformation("Created category rule {RuleId} ({RuleName}) for user {UserId}", entity.Id, entity.Name, userId);
 
-            return Result<CategoryRuleDto>.Success(new CategoryRuleDto(
-                entity.Id,
-                entity.Name,
-                entity.Priority,
-                entity.IsEnabled,
-                entity.Conditions,
-                entity.TransactionTypeFilter,
-                entity.MinAmount,
-                entity.MaxAmount,
-                entity.CategoryId,
+            return Result<CategoryRuleDto>.Success(CategoryRuleQueries.ToDto(
+                entity,
                 categoryValidation.Value.Value.CategoryName,
-                entity.SubcategoryId,
-                categoryValidation.Value.Value.SubcategoryName,
-                entity.MarkAsRefund));
+                categoryValidation.Value.Value.SubcategoryName));
         }
         catch (Exception ex)
         {
@@ -215,20 +191,10 @@ public class CategoryRuleService(
 
             logger.LogInformation("Updated category rule {RuleId} for user {UserId}", entity.Id, userId);
 
-            return Result<CategoryRuleDto>.Success(new CategoryRuleDto(
-                entity.Id,
-                entity.Name,
-                entity.Priority,
-                entity.IsEnabled,
-                entity.Conditions,
-                entity.TransactionTypeFilter,
-                entity.MinAmount,
-                entity.MaxAmount,
-                entity.CategoryId,
+            return Result<CategoryRuleDto>.Success(CategoryRuleQueries.ToDto(
+                entity,
                 categoryValidation.Value.Value.CategoryName,
-                entity.SubcategoryId,
-                categoryValidation.Value.Value.SubcategoryName,
-                entity.MarkAsRefund));
+                categoryValidation.Value.Value.SubcategoryName));
         }
         catch (Exception ex)
         {
@@ -378,26 +344,7 @@ public class CategoryRuleService(
         {
             await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
 
-            var rules = await context.CategoryRules
-                .AsNoTracking()
-                .Where(r => r.UserId == userId && r.IsEnabled)
-                .OrderBy(r => r.Priority)
-                .ThenBy(r => r.CreatedAtUtc)
-                .Select(r => new CategoryRuleDto(
-                    r.Id,
-                    r.Name,
-                    r.Priority,
-                    r.IsEnabled,
-                    r.Conditions,
-                    r.TransactionTypeFilter,
-                    r.MinAmount,
-                    r.MaxAmount,
-                    r.CategoryId,
-                    r.Category != null ? r.Category.Name : string.Empty,
-                    r.SubcategoryId,
-                    r.Subcategory != null ? r.Subcategory.Name : null,
-                    r.MarkAsRefund))
-                .ToListAsync(cancellationToken);
+            var rules = await CategoryRuleQueries.LoadEnabledAsync(context, userId, cancellationToken);
 
             if (rules.Count == 0)
             {
@@ -562,32 +509,12 @@ public class CategoryRuleService(
         Guid? subcategoryId,
         CancellationToken cancellationToken)
     {
-        var category = await context.Categories
-            .AsNoTracking()
-            .FirstOrDefaultAsync(c => c.Id == categoryId && c.UserId == userId && c.ParentCategoryId == null, cancellationToken);
+        var assignment = await CategoryAssignmentValidator.ValidateAsync(
+            context, userId, categoryId, subcategoryId, cancellationToken);
 
-        if (category is null)
-        {
-            return Result<(string CategoryName, string? SubcategoryName)?>.Failure("Selected parent category was not found.", "INVALID_CATEGORY");
-        }
-
-        string? subcategoryName = null;
-        if (subcategoryId.HasValue)
-        {
-            var sub = await context.Categories
-                .AsNoTracking()
-                .FirstOrDefaultAsync(c => c.Id == subcategoryId.Value && c.UserId == userId, cancellationToken);
-
-            if (sub is null || sub.ParentCategoryId != categoryId)
-            {
-                return Result<(string CategoryName, string? SubcategoryName)?>.Failure(
-                    "Selected subcategory does not belong to the selected parent category.",
-                    "INVALID_SUBCATEGORY");
-            }
-
-            subcategoryName = sub.Name;
-        }
-
-        return Result<(string CategoryName, string? SubcategoryName)?>.Success((category.Name, subcategoryName));
+        return assignment.IsSuccess
+            ? Result<(string CategoryName, string? SubcategoryName)?>.Success(
+                (assignment.Value!.Category!.Name, assignment.Value.Subcategory?.Name))
+            : Result<(string CategoryName, string? SubcategoryName)?>.Failure(assignment.ErrorMessage!, assignment.ErrorCode);
     }
 }

@@ -1,4 +1,6 @@
 using System.Text;
+using Expenses.Data;
+using Microsoft.EntityFrameworkCore;
 
 namespace Expenses.Services;
 
@@ -6,6 +8,9 @@ internal sealed record DuplicateCandidate(DateOnly Date, decimal Amount, string 
 
 internal sealed class ImportDuplicateDetector
 {
+    /// <summary>An existing transaction this many days before or after an imported one can be its duplicate.</summary>
+    public const int WindowDays = 1;
+
     private static readonly HashSet<string> GenericBankTokens = new(StringComparer.OrdinalIgnoreCase)
     {
         "BCMC", "SEPA", "CARD", "VISA", "MASTERCARD", "BANCONTACT",
@@ -30,6 +35,36 @@ internal sealed class ImportDuplicateDetector
         }
     }
 
+    /// <summary>
+    /// A detector over the user's transactions around the imported dates (one query). No dates: an empty detector.
+    /// </summary>
+    public static async Task<ImportDuplicateDetector> LoadAsync(
+        ApplicationDbContext context,
+        string userId,
+        IReadOnlyCollection<DateOnly> importedDates,
+        CancellationToken cancellationToken)
+    {
+        if (importedDates.Count == 0)
+        {
+            return new ImportDuplicateDetector([]);
+        }
+
+        var minDate = importedDates.Min().AddDays(-WindowDays);
+        var maxDate = importedDates.Max().AddDays(WindowDays);
+
+        var candidates = await context.Transactions
+            .AsNoTracking()
+            .Where(t => t.UserId == userId && t.Date >= minDate && t.Date <= maxDate)
+            .Select(t => new DuplicateCandidate(t.Date, t.Amount, t.Description))
+            .ToListAsync(cancellationToken);
+
+        return new ImportDuplicateDetector(candidates);
+    }
+
+    /// <summary>The reason shown next to a row flagged as a duplicate of <paramref name="match"/>.</summary>
+    public static string DescribeMatch(DuplicateCandidate match) =>
+        $"Matches existing transaction on {match.Date:yyyy-MM-dd} ({match.Description}, €{match.Amount:N2})";
+
     public DuplicateCandidate? FindMatch(DateOnly date, decimal amount, string description)
     {
         if (!_candidatesByAmount.TryGetValue(amount, out var bucket))
@@ -39,7 +74,7 @@ internal sealed class ImportDuplicateDetector
 
         foreach (var candidate in bucket)
         {
-            if (Math.Abs(candidate.Date.DayNumber - date.DayNumber) <= 1 &&
+            if (Math.Abs(candidate.Date.DayNumber - date.DayNumber) <= WindowDays &&
                 AreDescriptionsSimilar(candidate.Description, description))
             {
                 return candidate;

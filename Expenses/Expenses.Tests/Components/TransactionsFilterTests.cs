@@ -360,44 +360,12 @@ public sealed class TransactionsFilterTests : BunitTestContext
     public void Transactions_SummaryMetricsBar_WhenTransactionsExist_RendersFormattedMetricsAndCounts()
     {
         // Arrange
-        var t1 = new TransactionDto(
-            Id: Guid.NewGuid(),
-            Date: new DateOnly(2026, 10, 5),
-            Amount: 3500.00m,
-            Description: "Monthly Salary",
-            Type: TransactionType.Income,
-            CategoryId: Guid.NewGuid(),
-            CategoryName: "Income",
-            SubcategoryId: null,
-            SubcategoryName: null,
-            Notes: null,
-            CreatedAtUtc: DateTime.UtcNow);
-
-        var t2 = new TransactionDto(
-            Id: Guid.NewGuid(),
-            Date: new DateOnly(2026, 10, 6),
-            Amount: 1200.50m,
-            Description: "Apartment Rent",
-            Type: TransactionType.Expense,
-            CategoryId: Guid.NewGuid(),
-            CategoryName: "Housing",
-            SubcategoryId: null,
-            SubcategoryName: null,
-            Notes: null,
-            CreatedAtUtc: DateTime.UtcNow);
-
-        var t3 = new TransactionDto(
-            Id: Guid.NewGuid(),
-            Date: new DateOnly(2026, 10, 7),
-            Amount: 79.50m,
-            Description: "Weekly Groceries",
-            Type: TransactionType.Expense,
-            CategoryId: Guid.NewGuid(),
-            CategoryName: "Food",
-            SubcategoryId: null,
-            SubcategoryName: null,
-            Notes: null,
-            CreatedAtUtc: DateTime.UtcNow);
+        var t1 = TestData.Transaction("Monthly Salary", 3500.00m, new DateOnly(2026, 10, 5), TransactionType.Income,
+            categoryId: Guid.NewGuid(), categoryName: "Income");
+        var t2 = TestData.Transaction("Apartment Rent", 1200.50m, new DateOnly(2026, 10, 6),
+            categoryId: Guid.NewGuid(), categoryName: "Housing");
+        var t3 = TestData.Transaction("Weekly Groceries", 79.50m, new DateOnly(2026, 10, 7),
+            categoryId: Guid.NewGuid(), categoryName: "Food");
 
         MockTransactionService.GetTransactionsAsync(DefaultUserId, Arg.Any<TransactionFilter>(), Arg.Any<CancellationToken>())
             .Returns(Result<IReadOnlyList<TransactionDto>>.Success([t1, t2, t3]));
@@ -465,31 +433,8 @@ public sealed class TransactionsFilterTests : BunitTestContext
     public void Transactions_SummaryMetricsBar_WhenExpensesExceedIncome_RendersNegativeNetBalance()
     {
         // Arrange: Income = 500, Expenses = 800 -> Net = -300
-        var income = new TransactionDto(
-            Id: Guid.NewGuid(),
-            Date: new DateOnly(2026, 10, 1),
-            Amount: 500.00m,
-            Description: "Bonus",
-            Type: TransactionType.Income,
-            CategoryId: null,
-            CategoryName: null,
-            SubcategoryId: null,
-            SubcategoryName: null,
-            Notes: null,
-            CreatedAtUtc: DateTime.UtcNow);
-
-        var expense = new TransactionDto(
-            Id: Guid.NewGuid(),
-            Date: new DateOnly(2026, 10, 2),
-            Amount: 800.00m,
-            Description: "Car Repair",
-            Type: TransactionType.Expense,
-            CategoryId: null,
-            CategoryName: null,
-            SubcategoryId: null,
-            SubcategoryName: null,
-            Notes: null,
-            CreatedAtUtc: DateTime.UtcNow);
+        var income = TestData.Transaction("Bonus", 500.00m, new DateOnly(2026, 10, 1), TransactionType.Income);
+        var expense = TestData.Transaction("Car Repair", 800.00m, new DateOnly(2026, 10, 2));
 
         MockTransactionService.GetTransactionsAsync(DefaultUserId, Arg.Any<TransactionFilter>(), Arg.Any<CancellationToken>())
             .Returns(Result<IReadOnlyList<TransactionDto>>.Success([income, expense]));
@@ -510,9 +455,8 @@ public sealed class TransactionsFilterTests : BunitTestContext
     public void Transactions_WithRefund_NetsExpensesShowsRefundBadgeAndPositiveAmount()
     {
         // Arrange: income 3000, dinner 800, friends pay back 700 -> expenses 100, net 2900
-        TransactionDto Make(string description, decimal amount, TransactionType type) => new(
-            Guid.NewGuid(), new DateOnly(2026, 11, 10), amount, description, type,
-            null, null, null, null, null, DateTime.UtcNow);
+        TransactionDto Make(string description, decimal amount, TransactionType type) =>
+            TestData.Transaction(description, amount, new DateOnly(2026, 11, 10), type);
 
         MockTransactionService.GetTransactionsAsync(DefaultUserId, Arg.Any<TransactionFilter>(), Arg.Any<CancellationToken>())
             .Returns(Result<IReadOnlyList<TransactionDto>>.Success(
@@ -601,8 +545,8 @@ public sealed class TransactionsFilterTests : BunitTestContext
         // Arrange
         var cat1Id = Guid.NewGuid();
         var cat2Id = Guid.NewGuid();
-        var cat1 = new CategoryDto(cat1Id, "Groceries", null, "#10B981", null, 1, []);
-        var cat2 = new CategoryDto(cat2Id, "Dining", null, "#F59E0B", null, 2, []);
+        var cat1 = TestData.Category("Groceries", id: cat1Id, color: "#10B981");
+        var cat2 = TestData.Category("Dining", id: cat2Id, color: "#F59E0B", displayOrder: 2);
 
         MockCategoryService.GetCategoriesAsync(DefaultUserId, Arg.Any<CancellationToken>())
             .Returns(Result<IReadOnlyList<CategoryDto>>.Success([cat1, cat2]));
@@ -665,9 +609,8 @@ public sealed class TransactionsFilterTests : BunitTestContext
     public void Transactions_NonBankPaymentMethod_ShowsBadgeOnlyForThatRow()
     {
         // Arrange
-        TransactionDto Make(string description, PaymentMethod method) => new(
-            Guid.NewGuid(), new DateOnly(2026, 12, 1), 10m, description, TransactionType.Expense,
-            null, null, null, null, null, DateTime.UtcNow, method);
+        TransactionDto Make(string description, PaymentMethod method) =>
+            TestData.Transaction(description, 10m, new DateOnly(2026, 12, 1), paymentMethod: method);
 
         MockTransactionService.GetTransactionsAsync(DefaultUserId, Arg.Any<TransactionFilter>(), Arg.Any<CancellationToken>())
             .Returns(Result<IReadOnlyList<TransactionDto>>.Success(

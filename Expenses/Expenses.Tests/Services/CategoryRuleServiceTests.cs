@@ -245,7 +245,7 @@ public class CategoryRuleServiceTests : IClassFixture<SqliteTestDbFixture>
 
         // Assert
         result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().Be("INVALID_CATEGORY");
+        result.ErrorCode.Should().Be("NOT_A_MAIN_CATEGORY");
     }
 
     public static TheoryData<List<RuleCondition>, string> InvalidConditionSets => new()

@@ -134,19 +134,10 @@ public sealed class TransactionsGridTests : BunitTestContext
         var id = Guid.NewGuid();
         var categoryId = Guid.NewGuid();
         var subcategoryId = Guid.NewGuid();
-        var dto = new TransactionDto(
-            Id: id,
-            Date: new DateOnly(2026, 10, 12),
-            Amount: 145.75m,
-            Description: "Train tickets to Brussels",
-            Type: TransactionType.Expense,
-            CategoryId: categoryId,
-            CategoryName: "Transportation",
-            SubcategoryId: subcategoryId,
-            SubcategoryName: "Trains",
-            Notes: "Eurostar booked online",
-            CreatedAtUtc: DateTime.UtcNow
-        );
+        var dto = TestData.Transaction("Train tickets to Brussels", 145.75m, new DateOnly(2026, 10, 12), id: id,
+            categoryId: categoryId, categoryName: "Transportation",
+            subcategoryId: subcategoryId, subcategoryName: "Trains",
+            notes: "Eurostar booked online");
 
         // Act
         var model = TransactionRowEditModel.FromDto(dto);
@@ -204,59 +195,15 @@ public sealed class TransactionsGridTests : BunitTestContext
         var categoryId = Guid.NewGuid();
         var subcategoryId = Guid.NewGuid();
 
-        var category = new CategoryDto(
-            Id: categoryId,
-            Name: "Food & Dining",
-            ParentCategoryId: null,
-            ColorCode: "#10B981",
-            Icon: "bi-basket",
-            DisplayOrder: 1,
-            Subcategories: [
-                new CategoryDto(subcategoryId, "Groceries", categoryId, "#34D399", null, 1, [])
-            ]
-        );
+        var category = TestData.Category("Food & Dining", id: categoryId, color: "#10B981", icon: "bi-basket",
+            subcategories: [TestData.Category("Groceries", id: subcategoryId, parentId: categoryId, color: "#34D399")]);
 
-        var expenseTx = new TransactionDto(
-            Id: Guid.NewGuid(),
-            Date: new DateOnly(2026, 10, 10),
-            Amount: 45.50m,
-            Description: "Weekly Supermarket",
-            Type: TransactionType.Expense,
-            CategoryId: categoryId,
-            CategoryName: "Food & Dining",
-            SubcategoryId: subcategoryId,
-            SubcategoryName: "Groceries",
-            Notes: "Bought organic produce",
-            CreatedAtUtc: DateTime.UtcNow
-        );
-
-        var incomeTx = new TransactionDto(
-            Id: Guid.NewGuid(),
-            Date: new DateOnly(2026, 10, 1),
-            Amount: 3200.00m,
-            Description: "Monthly Salary",
-            Type: TransactionType.Income,
-            CategoryId: null,
-            CategoryName: null,
-            SubcategoryId: null,
-            SubcategoryName: null,
-            Notes: null,
-            CreatedAtUtc: DateTime.UtcNow
-        );
-
-        var transferTx = new TransactionDto(
-            Id: Guid.NewGuid(),
-            Date: new DateOnly(2026, 10, 5),
-            Amount: 150.00m,
-            Description: "Transfer to Savings",
-            Type: TransactionType.Transfer,
-            CategoryId: null,
-            CategoryName: null,
-            SubcategoryId: null,
-            SubcategoryName: null,
-            Notes: null,
-            CreatedAtUtc: DateTime.UtcNow
-        );
+        var expenseTx = TestData.Transaction("Weekly Supermarket", 45.50m, new DateOnly(2026, 10, 10),
+            categoryId: categoryId, categoryName: "Food & Dining",
+            subcategoryId: subcategoryId, subcategoryName: "Groceries",
+            notes: "Bought organic produce");
+        var incomeTx = TestData.Transaction("Monthly Salary", 3200.00m, new DateOnly(2026, 10, 1), TransactionType.Income);
+        var transferTx = TestData.Transaction("Transfer to Savings", 150.00m, new DateOnly(2026, 10, 5), TransactionType.Transfer);
 
         MockCategoryService.GetCategoriesAsync(DefaultUserId, Arg.Any<CancellationToken>())
             .Returns(Result<IReadOnlyList<CategoryDto>>.Success([category]));
@@ -398,19 +345,7 @@ public sealed class TransactionsGridTests : BunitTestContext
     {
         // Arrange
         var txId = Guid.NewGuid();
-        var originalTx = new TransactionDto(
-            Id: txId,
-            Date: new DateOnly(2026, 10, 10),
-            Amount: 30.00m,
-            Description: "Initial Supermarket",
-            Type: TransactionType.Expense,
-            CategoryId: null,
-            CategoryName: null,
-            SubcategoryId: null,
-            SubcategoryName: null,
-            Notes: null,
-            CreatedAtUtc: DateTime.UtcNow
-        );
+        var originalTx = TestData.Transaction("Initial Supermarket", 30.00m, new DateOnly(2026, 10, 10), id: txId);
 
         var updatedTx = originalTx with
         {
@@ -476,19 +411,7 @@ public sealed class TransactionsGridTests : BunitTestContext
     {
         // Arrange
         var txId = Guid.NewGuid();
-        var originalTx = new TransactionDto(
-            Id: txId,
-            Date: new DateOnly(2026, 10, 10),
-            Amount: 30.00m,
-            Description: "Initial Supermarket",
-            Type: TransactionType.Expense,
-            CategoryId: null,
-            CategoryName: null,
-            SubcategoryId: null,
-            SubcategoryName: null,
-            Notes: null,
-            CreatedAtUtc: DateTime.UtcNow
-        );
+        var originalTx = TestData.Transaction("Initial Supermarket", 30.00m, new DateOnly(2026, 10, 10), id: txId);
 
         MockTransactionService.GetTransactionsAsync(DefaultUserId, Arg.Any<TransactionFilter>(), Arg.Any<CancellationToken>())
             .Returns(Result<IReadOnlyList<TransactionDto>>.Success([originalTx]));
